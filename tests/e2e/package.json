@@ -1,0 +1,1 @@
+{ "name": "hwassist-e2e", "private": true, "type": "module", "scripts": { "test": "node frontend.test.mjs" }, "devDependencies": { "jsdom": "^24.1.0" } }

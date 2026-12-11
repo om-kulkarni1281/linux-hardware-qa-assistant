@@ -1,0 +1,14 @@
+# Render Blueprint: New > Blueprint > pick this repo. Add GEMINI_API_KEY in the dashboard (optional).
+services:
+  - type: web
+    name: hardware-assistant
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: HWA_HOSTED
+        value: "1"
+      - key: HWA_DEFAULT_SOURCE
+        value: demo

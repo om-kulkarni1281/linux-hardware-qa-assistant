@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Linux Hardware Assistant</title>
+  <meta name="description" content="Ask questions about your Linux laptop's hardware. Read-only, allow-listed tools; answers come from real system data.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f4fd8'/%3E%3Cpath d='M9 11h14M9 16h14M9 21h8' stroke='white' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body data-tab="chat">
+  <header class="top">
+    <div class="brand">
+      <h1>Hardware Assistant</h1>
+      <p id="subtitle">Connecting…</p>
+    </div>
+    <div class="controls">
+      <label>Data source <select id="source" disabled></select></label>
+      <label>Engine <select id="engine" disabled></select></label>
+      <button id="new-chat" type="button" class="ghost">New chat</button>
+    </div>
+  </header>
+
+  <div id="banner" role="alert" hidden></div>
+
+  <nav class="tabs" aria-label="Sections">
+    <button type="button" data-tab="chat" aria-pressed="true">Chat</button>
+    <button type="button" data-tab="hw" aria-pressed="false">Hardware</button>
+  </nav>
+
+  <main>
+    <section id="hw" class="panel" aria-labelledby="hw-title">
+      <div class="panel-head">
+        <h2 id="hw-title">Machine</h2>
+        <button id="refresh" type="button" class="ghost">Refresh</button>
+      </div>
+      <div id="hw-body" aria-live="polite"><p class="muted">Reading hardware…</p></div>
+      <p id="hw-time" class="muted small"></p>
+    </section>
+
+    <section id="chat" class="panel" aria-label="Chat">
+      <div id="log" role="log" aria-live="polite" aria-relevant="additions"></div>
+      <div id="suggest" class="chips" aria-label="Suggested questions"></div>
+      <form id="form" autocomplete="off">
+        <input id="q" type="text" maxlength="500" placeholder="Ask about this laptop's hardware" aria-label="Your question" required>
+        <button id="send" type="submit">Ask</button>
+      </form>
+      <p class="foot small muted" id="foot">Read-only: the assistant can look at your hardware, never change it.</p>
+    </section>
+  </main>
+
+  <script src="/static/app.js" defer></script>
+</body>
+</html>

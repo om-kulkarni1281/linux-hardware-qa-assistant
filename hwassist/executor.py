@@ -1,0 +1,190 @@
+"""The ONLY module that touches the operating system.
+
+Safety model
+------------
+* Commands come from a fixed allow-list (``ALLOWED_COMMANDS``). Neither the LLM nor
+  the user can add a binary, a flag or an argument: nothing user-controlled ever
+  reaches a command line.
+* ``shell=False`` + absolute binary paths from trusted directories (no PATH lookup),
+  a scrubbed environment, a timeout and an output cap.
+* Files may only be read if the path fully matches ``ALLOWED_FILES`` (read-only
+  /proc, /sys and /etc/os-release entries); directories likewise.
+* Root is never held by the assistant. The single privileged command
+  (``dmidecode -t memory``) goes through ``sudo -n`` and a sudoers rule that
+  permits exactly that command line (see scripts/install_sudoers.sh).
+"""
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+from dataclasses import dataclass
+from typing import Dict, List
+
+TRUSTED_DIRS = ("/usr/bin", "/usr/sbin", "/bin", "/sbin", "/usr/local/bin")
+TIMEOUT_S = 5
+MAX_BYTES = 2_000_000
+SAFE_ENV = {"LC_ALL": "C", "LANG": "C", "PATH": "/usr/sbin:/usr/bin:/sbin:/bin"}
+
+
+class ToolUnavailable(Exception):
+    """Binary missing, or command/file not on the allow-list."""
+
+
+class PermissionNeeded(Exception):
+    """Data exists but needs root and the scoped sudo rule isn't installed."""
+
+
+class ExecutionFailed(Exception):
+    """Command ran but failed or timed out."""
+
+
+@dataclass(frozen=True)
+class CommandSpec:
+    binary: str
+    args: tuple = ()
+    privileged: bool = False
+
+
+ALLOWED_COMMANDS: Dict[str, CommandSpec] = {
+    "lscpu": CommandSpec("lscpu"),
+    "lsblk": CommandSpec(
+        "lsblk", ("-J", "-b", "-o", "NAME,SIZE,TYPE,MOUNTPOINT,MODEL,ROTA,TRAN,RM,FSTYPE")
+    ),
+    "free": CommandSpec("free", ("-b",)),
+    "lspci": CommandSpec("lspci", ("-mm",)),
+    "nvidia_smi": CommandSpec(
+        "nvidia-smi",
+        ("--query-gpu=name,memory.total,driver_version", "--format=csv,noheader"),
+    ),
+    "dmidecode_memory": CommandSpec("dmidecode", ("-t", "memory"), privileged=True),
+}
+
+_SYS_DMI = r"/sys/class/dmi/id/(sys_vendor|product_name|product_version|board_name|board_vendor|bios_vendor|bios_version|bios_date)"
+_SYS_BAT = r"/sys/class/power_supply/BAT[0-9A-Za-z]{0,3}/(status|capacity|technology|cycle_count|manufacturer|model_name|energy_full|energy_full_design|charge_full|charge_full_design)"
+ALLOWED_FILES = tuple(
+    re.compile(p)
+    for p in (
+        r"/proc/cpuinfo",
+        r"/proc/meminfo",
+        r"/proc/sys/kernel/osrelease",
+        r"/etc/os-release",
+        _SYS_DMI,
+        _SYS_BAT,
+    )
+)
+ALLOWED_DIRS = {"/sys/class/power_supply"}
+
+
+def _find_binary(name: str):
+    for d in TRUSTED_DIRS:  # deliberately NOT $PATH: avoids PATH hijacking
+        p = os.path.join(d, name)
+        if os.path.isfile(p) and os.access(p, os.X_OK):
+            return p
+    return None
+
+
+def _check_file(path: str) -> None:
+    if not any(rx.fullmatch(path) for rx in ALLOWED_FILES):
+        raise ToolUnavailable(f"path not on allow-list: {path}")
+
+
+class LiveRunner:
+    """Runs allow-listed commands / reads allow-listed files on this machine."""
+
+    name = "live"
+
+    def available(self, cmd_id: str) -> bool:
+        spec = ALLOWED_COMMANDS.get(cmd_id)
+        return bool(spec and _find_binary(spec.binary))
+
+    def run(self, cmd_id: str) -> str:
+        spec = ALLOWED_COMMANDS.get(cmd_id)
+        if spec is None:
+            raise ToolUnavailable(f"'{cmd_id}' is not an allow-listed command")
+        exe = _find_binary(spec.binary)
+        if exe is None:
+            raise ToolUnavailable(f"{spec.binary} is not installed")
+        argv: List[str] = [exe, *spec.args]
+        if spec.privileged and os.geteuid() != 0:
+            sudo = _find_binary("sudo")
+            if sudo is None:
+                raise PermissionNeeded("root is required and sudo is not installed")
+            argv = [sudo, "-n", *argv]  # -n: never prompt, fail instead
+        try:
+            p = subprocess.run(
+                argv,
+                capture_output=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=TIMEOUT_S,
+                env=SAFE_ENV,
+                shell=False,
+                stdin=subprocess.DEVNULL,
+            )
+        except subprocess.TimeoutExpired as e:
+            raise ExecutionFailed(f"{spec.binary} timed out after {TIMEOUT_S}s") from e
+        except OSError as e:
+            raise ExecutionFailed(str(e)) from e
+        if p.returncode != 0:
+            err = (p.stderr or "").lower()
+            if spec.privileged and any(
+                s in err for s in ("password", "terminal is required", "not allowed", "permission denied", "must be root")
+            ):
+                raise PermissionNeeded("root permission is required")
+            raise ExecutionFailed(f"{spec.binary} exited with code {p.returncode}")
+        return p.stdout[:MAX_BYTES]
+
+    def read(self, path: str) -> str:
+        _check_file(path)
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as f:
+                return f.read(MAX_BYTES)
+        except OSError as e:
+            raise ToolUnavailable(f"cannot read {path}") from e
+
+    def listdir(self, path: str) -> List[str]:
+        if path not in ALLOWED_DIRS:
+            raise ToolUnavailable(f"directory not on allow-list: {path}")
+        try:
+            return sorted(os.listdir(path))
+        except OSError as e:
+            raise ToolUnavailable(f"cannot list {path}") from e
+
+
+class FixtureRunner:
+    """Serves recorded outputs (demo mode, tests, the hosted web demo).
+
+    Same interface and same allow-list checks as LiveRunner, so demo mode exercises
+    the real parsers and tools.
+    """
+
+    name = "demo"
+
+    def __init__(self, fixture: dict, privileged: bool = True):
+        self.fx = fixture
+        self.privileged = privileged
+
+    def available(self, cmd_id: str) -> bool:
+        return cmd_id in ALLOWED_COMMANDS and cmd_id in self.fx["commands"]
+
+    def run(self, cmd_id: str) -> str:
+        spec = ALLOWED_COMMANDS.get(cmd_id)
+        if spec is None:
+            raise ToolUnavailable(f"'{cmd_id}' is not an allow-listed command")
+        if cmd_id not in self.fx["commands"]:
+            raise ToolUnavailable(f"{spec.binary} is not installed")
+        if spec.privileged and not self.privileged:
+            raise PermissionNeeded("root permission is required")
+        return self.fx["commands"][cmd_id]
+
+    def read(self, path: str) -> str:
+        _check_file(path)
+        if path not in self.fx["files"]:
+            raise ToolUnavailable(f"cannot read {path}")
+        return self.fx["files"][path]
+
+    def listdir(self, path: str) -> List[str]:
+        if path not in ALLOWED_DIRS:
+            raise ToolUnavailable(f"directory not on allow-list: {path}")
+        return list(self.fx["dirs"].get(path, []))
