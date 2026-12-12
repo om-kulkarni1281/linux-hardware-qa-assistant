@@ -6,10 +6,14 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
-from .backends import BackendError, OfflineBackend
+from .backends import BackendError, OfflineBackend, route_topics
+from .guard import REFUSAL, clean_input, is_unsafe
 from .tools import TOOL_MAP, TOOLS, execute_tool
 
+_DEFAULT = object()  # sentinel: Agent(fallback=None) must mean "no fallback", not "default fallback"
 MAX_ROUNDS = 5
+MAX_TOOL_CALLS = 12     # per question: a runaway model can't loop on commands
+TURN_DEADLINE_S = 45   # whole question, across LLM rounds; then we fall back to offline
 
 
 def capability_summary(runner) -> str:
@@ -39,9 +43,11 @@ class Answer:
 
 
 class Agent:
-    def __init__(self, runner, backend, fallback: Optional[OfflineBackend] = None):
+    def __init__(self, runner, backend, fallback=_DEFAULT):
         self.runner, self.backend = runner, backend
-        self.fallback = fallback if fallback is not None else (OfflineBackend() if backend.name != "offline" else None)
+        if fallback is _DEFAULT:
+            fallback = OfflineBackend() if backend.name != "offline" else None
+        self.fallback = fallback
         self._lock = threading.RLock()  # web server calls us from a thread pool
         self._cache: Dict[str, tuple] = {}  # key -> (expires_at, result): follow-ups don't re-run commands
 
@@ -71,24 +77,37 @@ class Agent:
         return res
 
     def _turn(self, backend, text: str, trace: List[TraceEntry]) -> str:
-        reply = backend.start_turn(text)
+        deadline = time.monotonic() + TURN_DEADLINE_S
+        hint = route_topics(text) if backend.name != "offline" else None
+        reply = backend.start_turn(text, force_tools=hint or None)
+        executed = 0
         for _ in range(MAX_ROUNDS):
             if not reply.tool_calls:
                 return reply.text or "I couldn't produce an answer."
-            seen, results = set(), []
-            for name, args in reply.tool_calls:
+            if time.monotonic() > deadline:
+                raise BackendError("the model took too long", "transient")
+            done, results = {}, []
+            for name, args in reply.tool_calls:  # one response per call: providers require the counts to match
                 k = (name, repr(sorted(args.items())))
-                if k not in seen:  # model sometimes repeats a call within a turn
-                    seen.add(k)
-                    results.append((name, self._run_tool(name, args, trace)))
+                if k not in done:
+                    if executed >= MAX_TOOL_CALLS:
+                        done[k] = {"ok": False, "error": "tool-call limit reached for this question"}
+                    else:
+                        executed += 1
+                        done[k] = self._run_tool(name, args, trace)
+                results.append((name, done[k]))
             reply = backend.submit_tool_results(results)
-        return reply.text or "I needed too many lookups to answer that; try a narrower question."
+        # Gave up with an unanswered function call at the end of history: that would poison every later
+        # request in this session, so signal failure -> caller rolls the turn back and falls back.
+        raise BackendError("the model kept requesting tools without answering", "other")
 
     def ask(self, text: str) -> Answer:
         with self._lock:
             t0 = time.perf_counter()
-            text = text.strip()[:500]
+            text = clean_input(text)
             trace: List[TraceEntry] = []
+            if is_unsafe(text):  # refused locally: never reaches a tool or a third-party API
+                return Answer(REFUSAL, trace, "safety filter", elapsed_ms=round((time.perf_counter() - t0) * 1000))
             try:
                 ans = Answer(self._turn(self.backend, text, trace), trace, self.backend.name)
             except BackendError as e:
@@ -96,8 +115,7 @@ class Agent:
                 if not self.fallback:
                     return Answer(f"The language model failed: {e}", trace, self.backend.name)
                 trace.clear()
-                reason = str(e)[:80]
                 ans = Answer(self._turn(self.fallback, text, trace), trace, "offline",
-                             note=f"{self.backend.name} unavailable ({reason}); answered with the offline engine.")
+                             note=f"{self.backend.name.capitalize()} unavailable ({str(e)[:90]}); answered with the offline engine.")
             ans.elapsed_ms = round((time.perf_counter() - t0) * 1000)
             return ans

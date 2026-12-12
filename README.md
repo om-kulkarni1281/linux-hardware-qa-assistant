@@ -2,24 +2,24 @@
 
 Ask plain-language questions about **your own Linux laptop** ("Can I add more RAM, and how much?", "Is my SSD NVMe?", "and what about the GPU?") from a **web UI** or a **terminal chat**.
 
-The LLM never guesses specs and never touches a shell. It can only call seven **read-only, allow-listed tools**; their output is parsed into structured JSON, and the answer is written strictly from that JSON. If data is missing, it says *"I can't determine that"* and why.
+The LLM never guesses specs and never touches a shell. It can only call seven **read-only, allow-listed tools**; their output is parsed into structured JSON and the answer is written strictly from that JSON. When data is missing it says *"I can't determine that"* and why.
 
-- **Gemini function calling** (free API key) with an automatic **offline fallback** when Gemini is unavailable, out of quota, or unwanted
-- **Real detection**: `lscpu`, `lsblk`, `free`, `lspci`, `nvidia-smi`, `dmidecode`, `/proc`, `/sys`
+- **Gemini function calling** (free API key), with **forced tool use** on hardware questions, retries, a circuit breaker and an automatic **offline fallback**
+- **Real detection** across distros: `lscpu`, `lsblk`, `free`, `lspci`, `nvidia-smi`, `dmidecode`, `/proc`, `/sys`, each with fallbacks
 - **Context-aware follow-ups** in both engines
-- **Strict safety model**: fixed commands, no shell, no user-controlled arguments, scoped sudo for the single privileged call
+- **Strict safety model**: fixed commands, no shell, no user-controlled arguments, scoped sudo for the single privileged call, input filter before any LLM call
 
 ```
-Browser UI  ──/api/chat──►  FastAPI  ──►  Agent (per-session context, tool cache, audit trace)
-Terminal CLI ───────────────────────────►    │
-                                             ├─ GeminiBackend   (function calling, retries)  ─┐ on error
-                                             └─ OfflineBackend  (router + templates, context) ◄┘ falls back
-                                             ▼
-                          tools.py: schema-validated args, fallbacks, sanitised JSON
-                                             ▼
-                          executor.py: ALLOW-LIST · shell=False · no $PATH · timeout · scrubbed env
-                                             ▼
-                          lscpu · lsblk · free · lspci · nvidia-smi · sudo -n dmidecode -t memory · /proc · /sys
+Browser UI ──/api/chat──► FastAPI ──► Agent  (per-session context · tool cache · audit trace · safety filter)
+Terminal CLI ─────────────────────────►  │
+                                         ├─ GeminiBackend  function calling · retries · timeouts · circuit breaker ─┐ on failure
+                                         └─ OfflineBackend router + templates + follow-up memory                  ◄┘ falls back
+                                         ▼
+                      tools.py   schema-validated args · fallback chains · sanitised JSON · precomputed answers
+                                         ▼
+                      executor.py  ALLOW-LIST · shell=False · no $PATH · timeout · output cap · scrubbed env
+                                         ▼
+                      lscpu · lsblk · free · lspci · nvidia-smi · sudo -n dmidecode -t memory · /proc · /sys
 ```
 
 ## Quick start (Linux)
@@ -29,99 +29,133 @@ git clone <your-repo-url> && cd <repo>
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 
-export GEMINI_API_KEY=your_key        # optional; free key: https://aistudio.google.com/apikey
-python -m hwassist serve              # web UI on http://localhost:8000 (reads THIS laptop)
-python -m hwassist                    # terminal chat
-python -m hwassist --selftest         # checks every tool on this machine + a real Gemini round trip
+export GEMINI_API_KEY=your_key          # optional. Free key: https://aistudio.google.com/apikey
+python -m hwassist --selftest           # checks every tool on this machine AND a real Gemini round trip
+python -m hwassist serve                # web UI at http://localhost:8000 (reads THIS laptop)
+python -m hwassist                      # terminal chat
 ```
 
 For RAM slot and maximum-capacity data (needs root once, see *Permissions*): `sudo ./scripts/install_sudoers.sh`
+Install as a command: `pipx install .` then `hwassist serve`.
 
-Other modes: `python -m hwassist --demo` / `serve --demo` (recorded sample laptop), `--backend offline`, `--trace`, `--ask "question"`.
+Other options: `--demo` (recorded sample laptop), `--backend offline`, `--trace` (show tool calls), `--ask "question"`, `serve --host/--port/--demo`.
+
+## Configuration
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `GEMINI_API_KEY` (or `GOOGLE_API_KEY`) | unset | enables Gemini; without it the offline engine answers |
+| `HWA_MODEL` | `gemini-2.5-flash` | any Gemini model with function calling |
+| `HWA_DEFAULT_SOURCE` | `live` (`demo` when hosted) | `live`, `demo` or `demo_noroot` |
+| `HWA_HOSTED` | `0` | `1` = public-deployment defaults |
+| `HWA_ALLOW_LIVE` | `1` (`0` when hosted) | allow reading the server's own hardware |
+| `HWA_RATE_PER_MIN`, `HWA_HW_RATE_PER_MIN` | 40, 30 | per-client limits (chat, hardware panel) |
 
 ## Web UI
 
-- **Hardware panel**: a real spec sheet built from the same tools the assistant uses (system, CPU, memory + slots, storage, GPU, network, battery), with Refresh.
-- **Chat**: follow-ups work; every answer shows which engine produced it, how long it took, and an expandable list of the tool calls behind it (audit view).
-- **Data source** selector: *This laptop (live)* · *Sample ThinkPad (recorded)* · *Sample ThinkPad, no sudo rule* (demonstrates the permission fallback).
-- **Engine** selector: *Gemini with offline fallback* · *Offline only* (nothing leaves the machine).
-- Loading state, input locking, friendly errors with **Try again**, new-chat, responsive layout (tabs on phones), light/dark mode, keyboard and screen-reader friendly. No external fonts, scripts or requests.
+- **Hardware panel**: spec-sheet cards for system, CPU, memory (with usage meter and slots), storage, graphics, network and battery (charge meter, health). Each card has an **Ask** button that sends the matching question.
+- **Chat**: follow-ups work; each answer shows the engine that produced it, response time, a **Copy** button and an expandable list of the tool calls behind it. Enter sends, Shift+Enter adds a line, ↑ recalls earlier questions, `/` focuses the box.
+- **Data source**: *This laptop (live)* · *Sample ThinkPad (recorded)* · *Sample ThinkPad, no sudo rule* (demonstrates the permission fallback).
+- **Engine**: *Gemini with offline fallback* · *Offline only* (nothing leaves the machine). A privacy line always states what is sent where.
+- Loading skeletons, input locking while busy, friendly errors with **Try again**, offline-browser banner, light / dark / auto theme (remembered), responsive layout (tabs on phones), keyboard and screen-reader friendly, no external fonts, scripts or requests.
 
 ## API
 
 | Method & path | Purpose |
 |---|---|
-| `GET /api/status` | version, sources, engines, whether a Gemini key is configured |
-| `GET /api/hardware?source=live&fresh=true` | every tool's result (dashboard) |
+| `GET /api/status` | version, sources (with availability reason), engines, privacy statement |
+| `GET /api/hardware?source=&fresh=` | every tool's result for the dashboard (refresh is throttled) |
 | `GET /api/tools` | the allow-listed read-only tools |
-| `POST /api/chat` `{message, session_id?, source?, engine?}` | answer + `engine`, `note`, `elapsed_ms`, `tools[]` trace |
+| `POST /api/chat` `{message, session_id?, source?, engine?}` | answer, `engine`, `note`, `elapsed_ms`, `tools[]` trace |
 | `POST /api/reset` `{session_id}` | forget a conversation |
 | `GET /health` | liveness |
 
 Interactive docs at `/api/docs`. Errors are always `{"error": "plain-language message"}`.
 
-## Design decisions
+## How it stays safe
 
-### Safety: read-only, no arbitrary execution
-- The model chooses a **tool name**, never a command. There is no `run_command` tool; an unknown name returns an error result and executes nothing.
-- `executor.ALLOWED_COMMANDS` is a fixed table of six binaries with hard-coded flags. **No user- or model-controlled text ever reaches a command line**: even the `device` filter is applied in Python after `lsblk` runs, and is regex-validated first.
-- `shell=False`; absolute binary paths from trusted directories only (**not** `$PATH`, so PATH hijacking can't substitute a binary); scrubbed environment; 5 s timeout; 2 MB output cap; stdin closed.
-- File reads are allow-listed by full-match regex (`/proc/cpuinfo`, specific `/sys/class/dmi/id/*` fields, battery attributes…). `..` traversal, `/etc/shadow`, serial numbers are rejected.
-- Hardware strings (model names etc.) are **untrusted data**: control characters stripped, length-capped, passed as structured results, and the system prompt tells the model to ignore instruction-like text in them. The UI inserts all text with `textContent`, never `innerHTML`.
-- Dangerous requests ("rm -rf /", "run sudo …") are declined without running anything.
-- The web server binds to **127.0.0.1** by default and warns if you expose live hardware to a network. A CSP, `nosniff`, per-IP rate limit and input length limits are applied.
+- **No arbitrary execution.** The model picks a *tool name*, never a command. `executor.ALLOWED_COMMANDS` is a fixed table of six binaries with hard-coded flags; **no user- or model-controlled text ever reaches a command line** (even the `device` filter is applied in Python after `lsblk` runs, after regex validation). `shell=False`, absolute paths from trusted directories only (never `$PATH`), scrubbed environment, 5 s timeout, 2 MB output cap (oversized output is an error, never silently truncated).
+- **File reads are allow-listed** by full-match regex (`/proc/cpuinfo`, specific `/sys/class/dmi/id/*`, battery, DRM ids…). Traversal, `/etc/shadow`, serial numbers are rejected.
+- **Input filter before any LLM call**: command-like requests ("rm -rf /", "run sudo…", backticks, pipes) are refused locally, so they are never sent to a third party. Control characters are stripped and length is capped at 500.
+- **Untrusted hardware strings**: sanitised, passed as structured data, and the system prompt tells the model to ignore instruction-like text in them. The UI uses `textContent`, never `innerHTML`.
+- **Server**: binds to `127.0.0.1` by default; CSP, `nosniff`, per-client rate limits, per-client session caps (one client can't evict others), 30-minute session expiry (announced to the user), JSON-only errors with no stack traces. On public deployments `live` access is disabled so the host's own hardware is never presented as yours.
 
 ### Permissions: the assistant never runs as root
-`dmidecode` is the only command needing root. `scripts/install_sudoers.sh` writes `/etc/sudoers.d/hw-assistant` allowing exactly `dmidecode -t memory` without a password (syntax-checked with `visudo -cf`; undo with `sudo rm /etc/sudoers.d/hw-assistant`). The app calls `sudo -n`, which fails instead of prompting. **Without the rule the assistant still works**: it reports installed RAM and states clearly that slot/maximum data is unavailable and how to enable it.
+`dmidecode` is the only command needing root. `scripts/install_sudoers.sh` writes `/etc/sudoers.d/hw-assistant` allowing exactly `dmidecode -t memory` without a password. It picks the same binary path the app uses (`/usr/sbin` on Debian/Ubuntu/Fedora, `/usr/bin` on Arch), syntax-checks with `visudo`, and `--uninstall` removes it. The app calls `sudo -n`, which fails instead of prompting. **Without the rule everything still works**: it reports installed RAM and says clearly that slots and the board maximum are unavailable, and how to enable them.
 
-### Accuracy: no hallucinated specs
+## How it stays accurate
+
 - Answers come only from tool JSON; missing data is reported, not estimated.
-- Tools return **pre-computed answers** (RAM upgrade headroom, largest standard stick, disk type), so the LLM does no arithmetic. Example: 64 GB board max − 16 GB installed = 48 GB over 1 free slot → up to a 32 GB stick.
-- Caveats are data too: BIOS-reported maximums can be wrong; soldered RAM is detected from the form factor.
-- Real-hardware edge cases handled: virtual disks aren't labelled "HDD" (the rotational flag lies in VMs), pseudo-devices under 128 MB are hidden, VMs are identified ("virtual CPUs"), `lsblk` boolean/string format differences, parser surprises become "can't determine" instead of crashes.
+- **Gemini is forced to call a tool** (`mode=ANY`) on the first request of any question that is clearly about hardware, so it cannot answer from memory.
+- Tools return **precomputed answers** (RAM headroom, largest standard stick, disk type, usage %), so the model does no arithmetic. Example: 64 GB board max − 16 GB installed = 48 GB across 1 free slot → up to a 32 GB stick. Caveats travel with the data (BIOS maximums can be wrong; soldered/LPDDR RAM is detected).
+- Real-world quirks handled: virtual disks aren't called "HDD" (the rotational flag lies in VMs), pseudo-devices under 128 MB are hidden, VMs are identified, legacy `free` without an "available" column falls back to `/proc/meminfo`, ARM `lscpu` without sockets, `lsblk` on older util-linux, parser surprises become "can't determine" rather than crashes.
 
-### Portability
-Each tool has a fallback chain (e.g. `lscpu` → `/proc/cpuinfo`; `free` → `/proc/meminfo`) and missing binaries (`lspci`, `nvidia-smi`, `dmidecode`) produce an explicit "not installed" result with the install hint. Parsers are pure functions tested on recorded output.
+## Gemini reliability
 
-### Context
-Gemini receives the full history including tool results. The offline engine remembers the previous topic ("how much of it is free?"). Tool results are cached per session with per-tool TTLs (static hardware minutes; memory and battery 20 s), so follow-ups don't re-run commands.
+Requests have a 20 s timeout; quota and transient errors retry with jittered back-off; errors are classified by status code. A **circuit breaker** skips Gemini after a failed turn (60 s for quota, 30 s for outages, permanently for a rejected key) so users are not made to wait again; the question is answered by the offline engine with a visible note. A half-finished turn is rolled back so the session stays valid, history is bounded to the last 10 turns, thinking parts are never shown, and a whole question has a 45 s deadline and a cap on tool calls.
 
-### Privacy
-With Gemini, only the question and the **tool results** (hardware JSON) are sent. No files, process lists, serials or MAC addresses are ever collected. Choose *Offline only* (or run with no key) to keep everything on the machine. A local Ollama backend only needs the 4-method `Backend` interface in `backends.py`.
+## Compatibility
 
-### Reliability
-Gemini calls retry with exponential back-off on 429/503. On persistent failure the half-finished turn is rolled back and the same question is answered by the offline engine, with a visible note. Sessions expire after 30 minutes; an expired session is reported to the user, not silently replaced.
+| Area | Sources, in fallback order |
+|---|---|
+| CPU | `lscpu` → `/proc/cpuinfo`; max clock from cpufreq if `lscpu` omits it (ARM/SBC) |
+| Memory | `free -b` → `/proc/meminfo`; slots and max via `sudo -n dmidecode -t memory` |
+| Storage | `lsblk -J` (full columns) → `lsblk -J` (basic columns) |
+| GPU | `lspci -mm` (+ `nvidia-smi`) → `/sys/class/drm` vendor/device ids |
+| Network | `lspci -mm` → interface names from `/sys/class/net` (no MAC addresses) |
+| System | `/sys/class/dmi/id`, `/etc/os-release` → `/usr/lib/os-release` |
+| Battery | `/sys/class/power_supply/BAT*` (energy or charge units) |
+
+Missing binaries produce an explicit "not installed" result with an install hint. Parsers are pure functions validated against recorded outputs, including ARM, AMD, LPDDR/soldered RAM, VMs, legacy `free` and unusual `dmidecode` output. Linux only for live detection.
 
 ## Testing
 
 ```bash
 pip install -r requirements-dev.txt
-python -m pytest -q          # 86 tests: parsers, tools, security, API, real-subprocess/sudo path, Gemini (mocked)
-bash tests/e2e/run_e2e.sh    # 13 browser-level tests: real server + real index.html/app.js in jsdom
+python -m pytest -q          # 168 tests
+bash tests/e2e/run_e2e.sh    # 26 browser-level tests: real server + real index.html/app.js in jsdom
+python -m hwassist --selftest   # real tools on this machine + real Gemini round trip (needs GEMINI_API_KEY)
 ```
-Layers: **unit** (parsers on recorded output, incl. garbage input) · **security** (injection, traversal, allow-lists, PATH hijack, env scrubbing) · **live runner** (stub binaries exercise the real `subprocess` + `sudo -n` code, timeouts, denied sudo) · **API** (validation, sessions, rate limit, fallback, 500 handling) · **Gemini backend** (retries, rollback, multi-turn history, forbidden tool calls) · **frontend E2E** (loading state, errors + retry, follow-ups, source switching, XSS, mobile tabs, live-hardware flow). CI runs both on every push (`.github/workflows/ci.yml`).
+
+- **Unit / edge cases**: parsers (incl. garbage), firmware variants, minimal installs, argument abuse, guard false positives and negatives, caching, concurrency
+- **Security**: injection, traversal, allow-lists, PATH hijack, environment scrubbing
+- **Live runner**: stub binaries exercise the real `subprocess` and `sudo -n` code, timeouts, denied sudo, oversized output
+- **Gemini, mocked**: retries, classification, circuit breaker, rollback, history trimming, forced tool use, duplicate/parallel calls
+- **Gemini wire format**: the real `google-genai` SDK talks real HTTP to a local fake Gemini server; asserts the exact request (tools, system prompt, `toolConfig`, `functionResponse`) and handles 429/503/403, timeouts and garbage responses
+- **API**: validation, sessions, limits, fallbacks, public-host policy
+- **Frontend E2E**: loading, errors and retry, follow-ups, history, theme, meters, copy, offline banner, XSS, mobile tabs, the live-hardware flow
+
+CI (`.github/workflows/ci.yml`) runs all of this on every push, builds the Docker image and smoke-tests it, and runs `--selftest` against real Gemini if you add a `GEMINI_API_KEY` repository secret.
 
 ## Deployment
 
-The hosted site cannot read a visitor's laptop, so the hosted default is the **recorded sample laptop**; the same code runs on your own machine against real hardware.
+The hosted site cannot read a visitor's laptop, so hosted defaults to the **recorded sample laptop** and refuses `live` access. The same code reads real hardware when run on your own machine.
 
-- **Render**: New → Blueprint → select the repo (`render.yaml`); add `GEMINI_API_KEY` (optional).
-- **Docker**: `docker build -t hwassist . && docker run -p 8000:8000 -e GEMINI_API_KEY=... hwassist` (runs as a non-root user with the needed CLI tools installed).
-- **Railway/Heroku-style**: `Procfile` included.
-- **Local with real hardware**: `python -m hwassist serve` (or `pip install -e .` then `hwassist serve`).
+- **Render**: New → Blueprint → pick the repo (`render.yaml`); optionally add `GEMINI_API_KEY`. Free instances sleep when idle, so the first request after a pause takes a few seconds.
+- **Docker**: `docker build -t hwassist . && docker run -p 8000:8000 -e GEMINI_API_KEY=... hwassist` (non-root user; `--proxy-headers` so limits see real client IPs). A container is for the hosted demo; for your real laptop use the venv or `pipx`.
+- **Railway / Heroku-style**: `Procfile` included.
+
+## Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| "can't see slot or maximum-capacity details" | `sudo ./scripts/install_sudoers.sh` and make sure `dmidecode` is installed |
+| GPU/network show only ids or interface names | install `pciutils` (`lspci`) |
+| Notes say "Gemini unavailable (…rejected the API key)" | check `GEMINI_API_KEY`; run `--selftest` |
+| "rate limit or quota reached" | free-tier limits; answers continue offline and Gemini resumes after ~60 s |
+| Port in use | `python -m hwassist serve --port 8080` |
 
 ## Project layout
 ```
-hwassist/executor.py   allow-listed commands/files, scoped sudo, LiveRunner + FixtureRunner
-hwassist/parsers.py    pure text → dict parsers          hwassist/tools.py   tool registry, validation, fallbacks
-hwassist/backends.py   GeminiBackend + OfflineBackend    hwassist/agent.py   tool loop, cache, trace, fallback
-hwassist/web.py        FastAPI API + static UI           hwassist/cli.py     terminal chat, serve, --selftest
-hwassist/static/       index.html, styles.css, app.js    scripts/install_sudoers.sh
-tests/                 pytest suite + tests/e2e (jsdom)  Dockerfile, render.yaml, Procfile, .github/workflows
+hwassist/executor.py  allow-list, scoped sudo, LiveRunner/FixtureRunner   hwassist/guard.py     input filter
+hwassist/parsers.py   pure text → dict parsers                            hwassist/tools.py     tools, validation, fallbacks
+hwassist/backends.py  Gemini + offline engines                            hwassist/agent.py     loop, cache, trace, fallback
+hwassist/web.py       API + static UI                                     hwassist/cli.py       chat, serve, --selftest
+hwassist/static/      index.html, styles.css, app.js                      scripts/install_sudoers.sh
+tests/                pytest + tests/e2e (jsdom)                          Dockerfile, render.yaml, Procfile, .github/workflows
 ```
 
 ## Limitations
-- Linux only for live detection (macOS/Windows can use the sample data).
 - Maximum RAM is what firmware reports; some vendors report it wrongly.
-- GPU/network detection needs `pciutils`; without it the assistant says so.
 - Read-only by design: it explains hardware, it does not change settings.
+- Parsers are validated against recorded outputs; behaviour on every distro and laptop model has not been tested on physical hardware.

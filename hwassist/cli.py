@@ -18,9 +18,13 @@ from .executor import FixtureRunner, LiveRunner
 from .fixtures import SAMPLE_LAPTOP
 from .tools import TOOLS
 
-D = "\033[2m" if sys.stdout.isatty() else ""
-B = "\033[1m" if sys.stdout.isatty() else ""
-R = "\033[0m" if sys.stdout.isatty() else ""
+try:  # arrow-key editing and history in the prompt (not available on every platform)
+    import readline  # noqa: F401
+except ImportError:
+    pass
+
+_COLOR = sys.stdout.isatty() and "NO_COLOR" not in os.environ
+D, B, R = ("\033[2m", "\033[1m", "\033[0m") if _COLOR else ("", "", "")
 
 
 def build_agent(runner, backend_choice="auto", model=None) -> Agent:
@@ -28,7 +32,8 @@ def build_agent(runner, backend_choice="auto", model=None) -> Agent:
     key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
     if backend_choice in ("auto", "gemini") and key:
         try:
-            return Agent(runner, GeminiBackend(key, model or os.environ.get("HWA_MODEL", "gemini-2.5-flash"), caps))
+            return Agent(runner, GeminiBackend(key, model or os.environ.get("HWA_MODEL", "gemini-2.5-flash"), caps,
+                                               base_url=os.environ.get("GEMINI_BASE_URL")))  # base URL: tests / proxies only
         except BackendError as e:
             print(f"{D}Gemini unavailable ({e}); using offline engine.{R}", file=sys.stderr)
     elif backend_choice == "gemini":
@@ -81,12 +86,15 @@ def selftest() -> int:
         print("  SKIP  GEMINI_API_KEY not set (offline engine will be used)")
     else:
         try:
-            g = GeminiBackend(key, os.environ.get("HWA_MODEL", "gemini-2.5-flash"), capability_summary(runner))
-            ans = Agent(runner, g, fallback=None).ask("What CPU does this machine have?")
-            called = [t.tool for t in ans.trace]
-            good = ans.backend == "gemini" and "get_cpu_info" in called and not ans.text.startswith("The language model failed")
-            ok_all &= good
-            print(f"  {'PASS' if good else 'FAIL'}  tool calling round trip: tools={called}\n        answer: {ans.text[:160]}")
+            g = GeminiBackend(key, os.environ.get("HWA_MODEL", "gemini-2.5-flash"), capability_summary(runner),
+                              base_url=os.environ.get("GEMINI_BASE_URL"))
+            ag = Agent(runner, g, fallback=None)
+            for q, want in (("What CPU does this machine have?", "get_cpu_info"), ("And how much RAM is free right now?", "get_memory_info")):
+                ans = ag.ask(q)  # second question also checks that conversation context works
+                called = [t.tool for t in ans.trace]
+                good = ans.backend == "gemini" and want in called and not ans.text.startswith("The language model failed")
+                ok_all &= good
+                print(f"  {'PASS' if good else 'FAIL'}  {q!r}: tools={called}\n        answer: {ans.text[:200]}")
         except Exception as e:  # report, don't crash
             ok_all = False
             print(f"  FAIL  {str(e)[:200]}")
@@ -140,4 +148,7 @@ def main(argv=None) -> int:
             agent.reset()
             print("  conversation cleared\n")
         else:
-            show(agent.ask(q), a.trace)
+            try:
+                show(agent.ask(q), a.trace)
+            except KeyboardInterrupt:
+                print(f"\n{D}  (cancelled){R}\n")

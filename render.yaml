@@ -5,10 +5,13 @@ services:
     runtime: docker
     plan: free
     healthCheckPath: /health
+    autoDeploy: true
     envVars:
-      - key: GEMINI_API_KEY
+      - key: GEMINI_API_KEY      # optional; without it the offline engine answers
         sync: false
       - key: HWA_HOSTED
         value: "1"
       - key: HWA_DEFAULT_SOURCE
         value: demo
+      - key: HWA_ALLOW_LIVE      # never expose the server's own hardware on a public site
+        value: "0"

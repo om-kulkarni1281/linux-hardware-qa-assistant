@@ -53,13 +53,20 @@ def _int(v: Any) -> Optional[int]:
 def parse_lscpu(text: str) -> Dict[str, Any]:
     kv = _kv_lines(text)
     sockets, cps = _int(kv.get("Socket(s)")), _int(kv.get("Core(s) per socket"))
+    logical, tpc = _int(kv.get("CPU(s)")), _int(kv.get("Thread(s) per core"))
+    if sockets and cps:
+        physical = sockets * cps
+    elif logical and tpc:  # ARM / SBC lscpu has no "Socket(s)" (it reports clusters)
+        physical = max(logical // tpc, 1)
+    else:
+        physical = None
     mhz = lambda k: round(float(kv[k]), 0) if k in kv else None  # noqa: E731
     return {
         "model": kv.get("Model name"),
         "vendor": kv.get("Vendor ID"),
         "architecture": kv.get("Architecture"),
-        "physical_cores": sockets * cps if sockets and cps else None,
-        "logical_cpus": _int(kv.get("CPU(s)")),
+        "physical_cores": physical,
+        "logical_cpus": logical,
         "threads_per_core": _int(kv.get("Thread(s) per core")),
         "max_mhz": mhz("CPU max MHz"),
         "min_mhz": mhz("CPU min MHz"),
@@ -87,6 +94,10 @@ def parse_cpuinfo(text: str) -> Dict[str, Any]:
 # ---------------------------------------------------------------- memory
 def parse_free(text: str) -> Dict[str, Any]:
     mem, swap = [], []
+    header = next((l.split() for l in text.splitlines() if l.split()[:1] == ["total"]), [])
+    if header[-1:] != ["available"]:
+        # procps < 3.3.10 has no "available" column; reading "cached" as available would be badly wrong
+        raise ValueError("`free` output has no 'available' column")
     for line in text.splitlines():
         cols = line.split()
         if cols[:1] == ["Mem:"] and len(cols) >= 7:
@@ -97,6 +108,7 @@ def parse_free(text: str) -> Dict[str, Any]:
         raise ValueError("unrecognised `free` output")
     total, used, _free, _shared, _cache, avail = mem
     return {
+        "used_percent": round(100 * (total - avail) / total) if total else None,
         "total_bytes": total, "total_human": human_bytes(total),
         "used_human": human_bytes(used), "available_human": human_bytes(avail),
         "swap_total_human": human_bytes(swap[0]) if swap else None,
@@ -111,6 +123,7 @@ def parse_meminfo(text: str) -> Dict[str, Any]:
         raise ValueError("unrecognised /proc/meminfo")
     used = total - kb("MemAvailable")
     return {
+        "used_percent": round(100 * used / total),
         "total_bytes": total, "total_human": human_bytes(total),
         "used_human": human_bytes(used), "available_human": human_bytes(kb("MemAvailable")),
         "swap_total_human": human_bytes(kb("SwapTotal")),
@@ -150,7 +163,9 @@ def parse_dmidecode_memory(text: str) -> Dict[str, Any]:
         "populated_slots": len(modules),
         "free_slots": max(total_slots - len(modules), 0),
         "modules": modules,
-        "soldered_suspected": any((m["form_factor"] or "") in ("Row Of Chips", "Chip", "Die") for m in modules),
+        "soldered_suspected": any(
+            (m["form_factor"] or "") in ("Row Of Chips", "Chip", "Die") or (m["type"] or "").upper().startswith("LPDDR")
+            for m in modules),
     }
 
 
@@ -244,4 +259,31 @@ def parse_os_release(text: str) -> Dict[str, str]:
 def battery_health(energy_full: Optional[int], energy_design: Optional[int]) -> Optional[float]:
     if energy_full and energy_design:
         return round(100 * energy_full / energy_design, 1)
+    return None
+
+
+# ---------------------------------------------------------------- sysfs fallbacks (no pciutils)
+PCI_VENDORS = {0x8086: "Intel", 0x10DE: "NVIDIA", 0x1002: "AMD/ATI", 0x1022: "AMD", 0x15AD: "VMware",
+               0x1AF4: "Red Hat (virtio)", 0x1234: "QEMU/Bochs", 0x1B36: "Red Hat (QXL)", 0x1414: "Microsoft (Hyper-V)",
+               0x14E4: "Broadcom", 0x5143: "Qualcomm", 0x13B5: "ARM", 0x1D17: "Zhaoxin"}
+
+
+def parse_drm_ids(vendor_txt: str, device_txt: str) -> Dict[str, str]:
+    """/sys/class/drm/cardN/device/{vendor,device} hold hex ids like '0x8086'."""
+    v, d = int(vendor_txt.strip(), 16), int(device_txt.strip(), 16)
+    return {"vendor": PCI_VENDORS.get(v, f"vendor 0x{v:04x}"), "device": f"PCI device 0x{d:04x} (model name needs pciutils)"}
+
+
+_VIRTUAL_IF = re.compile(r"^(lo|docker\d*|veth.*|br-.*|br\d+|virbr.*|tun\d*|tap.*|wg\d*|vmnet.*|vboxnet.*|tailscale.*|zt.*|dummy.*|bond.*)$")
+
+
+def classify_iface(name: str) -> Optional[str]:
+    if _VIRTUAL_IF.match(name):
+        return None
+    if name.startswith(("wl", "wlan")):
+        return "Wi-Fi interface"
+    if name.startswith(("en", "eth")):
+        return "Ethernet interface"
+    if name.startswith("ww"):
+        return "Mobile broadband interface"
     return None

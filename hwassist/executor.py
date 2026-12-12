@@ -51,6 +51,8 @@ ALLOWED_COMMANDS: Dict[str, CommandSpec] = {
     "lsblk": CommandSpec(
         "lsblk", ("-J", "-b", "-o", "NAME,SIZE,TYPE,MOUNTPOINT,MODEL,ROTA,TRAN,RM,FSTYPE")
     ),
+    # older util-linux (<2.27 / minimal builds) may lack some columns: fallback with fewer
+    "lsblk_basic": CommandSpec("lsblk", ("-J", "-b", "-o", "NAME,SIZE,TYPE,ROTA,MODEL")),
     "free": CommandSpec("free", ("-b",)),
     "lspci": CommandSpec("lspci", ("-mm",)),
     "nvidia_smi": CommandSpec(
@@ -69,11 +71,14 @@ ALLOWED_FILES = tuple(
         r"/proc/meminfo",
         r"/proc/sys/kernel/osrelease",
         r"/etc/os-release",
+        r"/usr/lib/os-release",
+        r"/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_(max|min)_freq",
+        r"/sys/class/drm/card[0-9]{1,2}/device/(vendor|device)",
         _SYS_DMI,
         _SYS_BAT,
     )
 )
-ALLOWED_DIRS = {"/sys/class/power_supply"}
+ALLOWED_DIRS = {"/sys/class/power_supply", "/sys/class/drm", "/sys/class/net"}
 
 
 def _find_binary(name: str):
@@ -133,7 +138,9 @@ class LiveRunner:
             ):
                 raise PermissionNeeded("root permission is required")
             raise ExecutionFailed(f"{spec.binary} exited with code {p.returncode}")
-        return p.stdout[:MAX_BYTES]
+        if len(p.stdout) > MAX_BYTES:  # truncated JSON/text would parse wrongly: fail loudly instead
+            raise ExecutionFailed(f"{spec.binary} produced more than {MAX_BYTES // 1000} KB of output")
+        return p.stdout
 
     def read(self, path: str) -> str:
         _check_file(path)

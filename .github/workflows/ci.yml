@@ -21,3 +21,28 @@ jobs:
         with: { node-version: 20 }
       - run: pip install -r requirements.txt
       - run: bash tests/e2e/run_e2e.sh
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t hwassist .
+      - name: Smoke test the container
+        run: |
+          docker run -d --name hw -p 8000:8000 hwassist
+          for i in $(seq 1 30); do curl -fs localhost:8000/health && break; sleep 1; done
+          curl -fs localhost:8000/api/status | grep -q '"hosted":true'
+          curl -fs -X POST localhost:8000/api/chat -H 'content-type: application/json' \
+            -d '{"message":"Can I add more RAM?","source":"demo"}' | grep -q '64 GB'
+          test "$(curl -s -o /dev/null -w '%{http_code}' 'localhost:8000/api/hardware?source=live')" = 403
+  gemini-live:   # real API check; runs only if you add the repo secret GEMINI_API_KEY
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -r requirements.txt
+      - env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          if [ -z "$GEMINI_API_KEY" ]; then echo "GEMINI_API_KEY secret not set: skipping live Gemini check"; exit 0; fi
+          python -m hwassist --selftest

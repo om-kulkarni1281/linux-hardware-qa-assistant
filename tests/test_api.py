@@ -116,7 +116,7 @@ def test_session_expiry_gc(c, monkeypatch):
 class Boom(OfflineBackend):
     name = "gemini"
 
-    def start_turn(self, t):
+    def start_turn(self, t, force_tools=None):
         raise BackendError("429 RESOURCE_EXHAUSTED")
 
 

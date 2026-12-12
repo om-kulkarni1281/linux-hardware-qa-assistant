@@ -25,7 +25,7 @@ async function open(fetchOverride) {
   return w;
 }
 const $ = (w, id) => w.document.getElementById(id);
-async function ready(w) { await until(() => !$(w, "source").disabled && $(w, "hw-body").querySelector(".group"), "page ready + hardware panel"); }
+async function ready(w) { await until(() => !$(w, "source").disabled && $(w, "hw-body").querySelector(".card"), "page ready + hardware panel"); }
 async function say(w, text, expectBots) {
   const before = w.document.querySelectorAll(".msg.bot:not([aria-busy])").length;
   $(w, "q").value = text; $(w, "form").dispatchEvent(new w.Event("submit", { cancelable: true }));
@@ -141,6 +141,118 @@ await test("XSS: hostile text from the server is never rendered as HTML", async 
   const m = await say(w, "hi");
   assert.equal(m.querySelector("img"), null); assert.equal(m.querySelector("i"), null); assert.equal(m.querySelector(".meta b"), null);
   assert.ok(m.querySelector("strong"));
+});
+
+
+const key = (w, type, init) => new w.KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+
+await test("empty state shown first, hidden after a message, restored by New chat", async () => {
+  const w = await open(); await ready(w); await chooseSource(w, "demo");
+  assert.equal($(w, "empty").hidden, false);
+  await say(w, "what cpu do I have");
+  assert.equal($(w, "empty").hidden, true);
+  $(w, "new-chat").click(); await sleep(60);
+  assert.equal($(w, "empty").hidden, false);
+});
+
+await test("Enter sends; Shift+Enter does not; textarea clears", async () => {
+  const w = await open(); await ready(w); await chooseSource(w, "demo");
+  const q = $(w, "q"); q.value = "what cpu do I have";
+  q.dispatchEvent(key(w, "keydown", { key: "Enter", shiftKey: true }));
+  await sleep(100); assert.equal(w.document.querySelectorAll(".msg.user").length, 0, "shift+enter must not send");
+  const ev = key(w, "keydown", { key: "Enter" }); q.dispatchEvent(ev);
+  assert.equal(ev.defaultPrevented, true);
+  await until(() => w.document.querySelector(".msg.bot:not([aria-busy])"), "answer");
+  assert.equal(q.value, "");
+});
+
+await test("ArrowUp / ArrowDown walk through question history", async () => {
+  const w = await open(); await ready(w); await chooseSource(w, "demo");
+  await say(w, "what cpu do I have"); await say(w, "how much ram do I have");
+  const q = $(w, "q"); q.value = ""; q.dispatchEvent(key(w, "keydown", { key: "ArrowUp" }));
+  assert.equal(q.value, "how much ram do I have");
+  q.setSelectionRange(0, 0); q.dispatchEvent(key(w, "keydown", { key: "ArrowUp" }));
+  assert.equal(q.value, "what cpu do I have");
+  q.setSelectionRange(q.value.length, q.value.length); q.dispatchEvent(key(w, "keydown", { key: "ArrowDown" }));
+  assert.equal(q.value, "how much ram do I have");
+});
+
+await test("theme button cycles auto -> light -> dark and is remembered", async () => {
+  const w = await open(); await ready(w);
+  assert.equal(w.document.documentElement.getAttribute("data-theme"), null);
+  $(w, "theme").click(); assert.equal(w.document.documentElement.dataset.theme, "light");
+  $(w, "theme").click(); assert.equal(w.document.documentElement.dataset.theme, "dark");
+  assert.equal(w.localStorage.getItem("hwa-theme"), "dark");
+  assert.match($(w, "theme").getAttribute("aria-label"), /dark/);
+  const w2 = await open(); // fresh page, different jsdom storage: falls back to auto without errors
+  await ready(w2); assert.equal(w2.document.documentElement.getAttribute("data-theme"), null);
+});
+
+await test("usage meters reflect real numbers (memory 35%, battery 78%)", async () => {
+  const w = await open(); await ready(w); await chooseSource(w, "demo");
+  const meters = [...w.document.querySelectorAll('#hw-body [role="meter"]')].map((m) => m.getAttribute("aria-valuenow"));
+  assert.deepEqual(meters, ["35", "78"]);
+});
+
+await test("section 'Ask' button sends the matching question", async () => {
+  const w = await open(); await ready(w); await chooseSource(w, "demo");
+  const btn = [...w.document.querySelectorAll(".ask")].find((b) => /memory/i.test(b.getAttribute("aria-label")));
+  btn.click();
+  await until(() => [...w.document.querySelectorAll(".msg.bot")].some((m) => /64 GB/.test(m.textContent)), "RAM answer from the Ask button");
+  assert.equal(w.document.body.dataset.tab, "chat");
+});
+
+await test("Copy button copies the answer text", async () => {
+  const w = await open(); await ready(w); await chooseSource(w, "demo");
+  let copied = null; Object.defineProperty(w.navigator, "clipboard", { value: { writeText: async (t) => { copied = t; } }, configurable: true });
+  const m = await say(w, "what cpu do I have");
+  const b = m.querySelector(".meta button"); b.click(); await sleep(30);
+  assert.match(copied, /i5-1235U/); assert.equal(b.textContent, "Copied");
+});
+
+await test("privacy text follows the engine selector", async () => {
+  const w = await open(); await ready(w);
+  assert.match($(w, "privacy").textContent, /stays on this machine/);
+  $(w, "engine").value = "offline"; $(w, "engine").dispatchEvent(new w.Event("change")); await sleep(30);
+  assert.match($(w, "privacy").textContent, /Offline only/);
+});
+
+await test("browser going offline shows a banner; coming back clears it", async () => {
+  const w = await open(); await ready(w);
+  w.dispatchEvent(new w.Event("offline")); assert.equal($(w, "banner").hidden, false); assert.match($(w, "banner").textContent, /offline/i);
+  w.dispatchEvent(new w.Event("online")); assert.equal($(w, "banner").hidden, true);
+});
+
+await test("expired session is announced, not hidden", async () => {
+  const w = await open((real) => (u, o) => String(u).includes("/api/chat")
+    ? Promise.resolve(new Response(JSON.stringify({ session_id: "n", answer: "ok", engine: "offline", source: "demo", note: null, elapsed_ms: 1, tools: [], session_expired: true }), { status: 200 }))
+    : real(new URL(u, BASE), o));
+  await ready(w); await say(w, "hi");
+  assert.ok([...w.document.querySelectorAll(".msg.sys")].some((m) => /expired/.test(m.textContent)));
+});
+
+await test("hardware panel failure shows message + working 'Try again'", async () => {
+  let n = 0;
+  const w = await open((real) => (u, o) => (String(u).includes("/api/hardware") && n++ === 0) ? Promise.reject(new TypeError("down")) : real(new URL(u, BASE), o));
+  await until(() => /Can't reach/.test($(w, "hw-body").textContent), "hw error");
+  [...$(w, "hw-body").querySelectorAll("button")].find((b) => /Try again/.test(b.textContent)).click();
+  await until(() => $(w, "hw-body").querySelector(".card"), "hw recovered");
+});
+
+await test("safety-filter answers are labelled as such", async () => {
+  const w = await open(); await ready(w);
+  const m = await say(w, "sudo rm -rf /");
+  assert.match(m.querySelector(".meta").textContent, /Safety filter/);
+});
+
+await test("settings controls are locked while a request is running", async () => {
+  const w = await open((real) => (u, o) => String(u).includes("/api/chat") ? sleep(250).then(() => real(new URL(u, BASE), o)) : real(new URL(u, BASE), o));
+  await ready(w); await chooseSource(w, "demo");
+  $(w, "q").value = "what cpu"; $(w, "form").dispatchEvent(new w.Event("submit", { cancelable: true }));
+  await until(() => w.document.querySelector(".msg.bot[aria-busy]"), "loading");
+  for (const id of ["source", "engine", "new-chat"]) assert.equal($(w, id).disabled, true, id);
+  assert.ok([...w.document.querySelectorAll(".ask")].every((b) => b.disabled));
+  await until(() => !$(w, "q").disabled, "released");
 });
 
 console.log(failures ? `\n${failures} FAILED` : "\nAll frontend E2E tests passed");

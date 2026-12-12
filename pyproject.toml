@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hwassist"
-version = "1.0.0"
+version = "1.1.0"
 description = "Local, read-only, tool-calling Q&A assistant for Linux laptop hardware"
 requires-python = ">=3.10"
 license = { text = "MIT" }

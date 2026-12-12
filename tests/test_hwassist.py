@@ -161,7 +161,7 @@ def test_gibberish_gets_help_not_guess():
 class Boom(OfflineBackend):
     name = "gemini"
 
-    def start_turn(self, t):
+    def start_turn(self, t, force_tools=None):
         raise BackendError("429 RESOURCE_EXHAUSTED")
 
 

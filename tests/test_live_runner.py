@@ -104,3 +104,11 @@ def test_real_machine_smoke():
         pytest.skip("no procps/util-linux")
     assert execute_tool(r, "get_memory_info")["ok"]
     assert execute_tool(r, "get_cpu_info")["ok"]
+
+
+def test_oversized_output_is_an_error_not_silently_truncated(stubs):
+    stubs("lscpu", "head -c 3000000 /dev/zero | tr '\\0' a")
+    with pytest.raises(ExecutionFailed, match="more than"):
+        LiveRunner().run("lscpu")
+    r = execute_tool(LiveRunner(), "get_cpu_info")  # falls back to /proc/cpuinfo or reports an error: never crashes
+    assert "ok" in r

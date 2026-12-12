@@ -43,14 +43,18 @@ log = logging.getLogger("hwassist.web")
 STATIC = Path(__file__).parent / "static"
 HOSTED = os.environ.get("HWA_HOSTED") == "1"
 IS_LINUX = sys.platform.startswith("linux")
-SESSION_TTL, MAX_SESSIONS = 1800, 200
+ALLOW_LIVE = os.environ.get("HWA_ALLOW_LIVE", "0" if HOSTED else "1") == "1"  # a public site must not expose its own host
+SESSION_TTL, MAX_SESSIONS, MAX_SESSIONS_PER_IP = 1800, 200, 8
+FRESH_MIN_INTERVAL = 3.0  # seconds between forced re-reads of the same source
 RATE_PER_MIN = int(os.environ.get("HWA_RATE_PER_MIN", "40"))
+HW_RATE_PER_MIN = int(os.environ.get("HWA_HW_RATE_PER_MIN", "30"))
 
 SourceId = Literal["live", "demo", "demo_noroot"]
 SOURCES = {
     "live": {"label": "Server hardware (this host)" if HOSTED else "This laptop (live)",
              "description": "Runs the allow-listed read-only commands on the machine hosting this server.",
-             "available": IS_LINUX},
+             "available": IS_LINUX and ALLOW_LIVE,
+             "reason": None if IS_LINUX and ALLOW_LIVE else ("needs Linux" if not IS_LINUX else "disabled on this public server")},
     "demo": {"label": "Sample ThinkPad (recorded data)", "description": "Recorded output of a real laptop; sudo rule installed.", "available": True},
     "demo_noroot": {"label": "Sample ThinkPad, no sudo rule", "description": "Same laptop, simulating missing root permission to show the fallback.", "available": True},
 }
@@ -68,14 +72,15 @@ def make_runner(source: str):
 
 
 class Session:
-    def __init__(self, agent: Agent, source: str, engine: str):
-        self.agent, self.source, self.engine, self.last_used = agent, source, engine, time.time()
+    def __init__(self, agent: Agent, source: str, engine: str, ip: str):
+        self.agent, self.source, self.engine, self.ip, self.last_used = agent, source, engine, ip, time.time()
 
 
 SESSIONS: Dict[str, Session] = {}
 _OVERVIEW: Dict[str, Agent] = {}
 _lock = Lock()
-_hits: Dict[str, Deque[float]] = defaultdict(deque)
+_hits: Dict[tuple, Deque[float]] = defaultdict(deque)
+_last_fresh: Dict[str, float] = {}
 
 
 def _new_agent(source: str, engine: str) -> Agent:
@@ -90,12 +95,22 @@ def _gc():
         del SESSIONS[min(SESSIONS, key=lambda k: SESSIONS[k].last_used)]
 
 
-def _rate_limit(request: Request):
-    ip = request.client.host if request.client else "?"
-    q, now = _hits[ip], time.time()
+def _evict_for_ip(ip: str):
+    """One client can't push everybody else's conversations out: cap sessions per client."""
+    mine = sorted((k for k, s in SESSIONS.items() if s.ip == ip), key=lambda k: SESSIONS[k].last_used)
+    for k in mine[: max(len(mine) - MAX_SESSIONS_PER_IP + 1, 0)]:
+        del SESSIONS[k]
+
+
+def _ip(request: Request) -> str:
+    return request.client.host if request.client else "?"
+
+
+def _rate_limit(request: Request, bucket: str = "chat", limit: Optional[int] = None):
+    q, now = _hits[(bucket, _ip(request))], time.time()
     while q and q[0] < now - 60:
         q.popleft()
-    if len(q) >= RATE_PER_MIN:
+    if len(q) >= (limit or RATE_PER_MIN):
         raise HTTPException(429, "You're sending messages too quickly. Please wait a moment and try again.")
     q.append(now)
 
@@ -156,6 +171,10 @@ def status():
     return {
         "version": __version__, "hosted": HOSTED, "default_source": default_source(),
         "model": os.environ.get("HWA_MODEL", "gemini-2.5-flash"), "gemini_configured": key,
+        "max_message_chars": 500, "session_minutes": SESSION_TTL // 60,
+        "privacy": ("With the Gemini engine, your question and the hardware readings it needs are sent to Google. "
+                    "Choose “Offline only” to keep everything on this machine." if key
+                    else "No Gemini key is configured, so everything stays on this machine."),
         "sources": [{"id": k, **v} for k, v in SOURCES.items()],
         "engines": [
             {"id": "auto", "label": "Gemini, offline fallback" if key else "Offline (no Gemini key set)"},
@@ -170,9 +189,15 @@ def tools():
 
 
 @app.get("/api/hardware")
-def hardware(source: SourceId = "live", fresh: bool = False):
+def hardware(request: Request, source: SourceId = "live", fresh: bool = False):
+    _rate_limit(request, "hw", HW_RATE_PER_MIN)
     if not SOURCES[source]["available"]:
-        raise HTTPException(400, "Live hardware detection needs Linux; choose the sample laptop instead.")
+        raise HTTPException(403, f"Live hardware detection is unavailable here ({SOURCES[source]['reason']}). Choose the sample laptop.")
+    now = time.time()
+    if fresh and now - _last_fresh.get(source, 0) < FRESH_MIN_INTERVAL:
+        fresh = False  # throttle: a refresh within a few seconds of the last one reuses it
+    if fresh:
+        _last_fresh[source] = now
     with _lock:
         ag = _OVERVIEW.get(source) or _OVERVIEW.setdefault(source, Agent(make_runner(source), OfflineBackend(), fallback=None))
     return {"source": source, "label": SOURCES[source]["label"], "generated_at": int(time.time()), "tools": ag.overview(fresh=fresh)}
@@ -191,8 +216,9 @@ def chat(body: ChatIn, request: Request):
             expired = bool(body.session_id)
             source = body.source or default_source()
             if not SOURCES[source]["available"]:
-                raise HTTPException(400, "Live hardware detection needs Linux; choose the sample laptop instead.")
-            sess = Session(_new_agent(source, body.engine), source, body.engine)
+                raise HTTPException(403, f"Live hardware detection is unavailable here ({SOURCES[source]['reason']}). Choose the sample laptop.")
+            _evict_for_ip(_ip(request))
+            sess = Session(_new_agent(source, body.engine), source, body.engine, _ip(request))
             sid = uuid.uuid4().hex
             SESSIONS[sid] = sess
         else:

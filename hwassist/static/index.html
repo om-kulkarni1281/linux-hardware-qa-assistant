@@ -2,22 +2,28 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="light dark">
   <title>Linux Hardware Assistant</title>
-  <meta name="description" content="Ask questions about your Linux laptop's hardware. Read-only, allow-listed tools; answers come from real system data.">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f4fd8'/%3E%3Cpath d='M9 11h14M9 16h14M9 21h8' stroke='white' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E">
+  <meta name="description" content="Ask questions about your Linux laptop's hardware. Read-only tools; answers come from real system data.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231d4ed8'/%3E%3Cpath d='M9 11h14M9 16h14M9 21h8' stroke='white' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body data-tab="chat">
+  <a class="skip" href="#q">Skip to the question box</a>
+
   <header class="top">
     <div class="brand">
-      <h1>Hardware Assistant</h1>
-      <p id="subtitle">Connecting…</p>
+      <svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8"/><path d="M9 11h14M9 16h14M9 21h8"/></svg>
+      <div>
+        <h1>Hardware Assistant</h1>
+        <p id="subtitle" class="muted small">Connecting…</p>
+      </div>
     </div>
     <div class="controls">
       <label>Data source <select id="source" disabled></select></label>
       <label>Engine <select id="engine" disabled></select></label>
+      <button id="theme" type="button" class="icon-btn" aria-label="Theme: automatic" title="Theme: automatic"></button>
       <button id="new-chat" type="button" class="ghost">New chat</button>
     </div>
   </header>
@@ -30,23 +36,32 @@
   </nav>
 
   <main>
-    <section id="hw" class="panel" aria-labelledby="hw-title">
+    <section id="hw" class="panel side" aria-labelledby="hw-title">
       <div class="panel-head">
-        <h2 id="hw-title">Machine</h2>
+        <div><h2 id="hw-title">Machine</h2><p id="hw-time" class="muted small"></p></div>
         <button id="refresh" type="button" class="ghost">Refresh</button>
       </div>
       <div id="hw-body" aria-live="polite"><p class="muted">Reading hardware…</p></div>
-      <p id="hw-time" class="muted small"></p>
     </section>
 
     <section id="chat" class="panel" aria-label="Chat">
-      <div id="log" role="log" aria-live="polite" aria-relevant="additions"></div>
-      <div id="suggest" class="chips" aria-label="Suggested questions"></div>
+      <div id="log" role="log" aria-live="polite" aria-relevant="additions">
+        <div id="empty" class="empty">
+          <h2>Ask about this machine</h2>
+          <p class="muted">Answers come from real system readings, never from guesses. Follow-up questions work.</p>
+          <div id="suggest" class="chips" aria-label="Suggested questions"></div>
+        </div>
+      </div>
       <form id="form" autocomplete="off">
-        <input id="q" type="text" maxlength="500" placeholder="Ask about this laptop's hardware" aria-label="Your question" required>
-        <button id="send" type="submit">Ask</button>
+        <div class="composer">
+          <textarea id="q" rows="1" maxlength="500" placeholder="Ask about CPU, RAM, storage, GPU, battery…" aria-label="Your question" aria-describedby="hint"></textarea>
+          <button id="send" type="submit" aria-label="Send question">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h13M13 6l6 6-6 6"/></svg>
+          </button>
+        </div>
+        <p id="hint" class="hint small muted"><span>Enter to send · Shift+Enter for a new line · ↑ recalls your last question</span><span id="count" aria-hidden="true"></span></p>
       </form>
-      <p class="foot small muted" id="foot">Read-only: the assistant can look at your hardware, never change it.</p>
+      <p class="foot small muted"><span id="privacy">Read-only: the assistant can look at your hardware, never change it.</span></p>
     </section>
   </main>
 

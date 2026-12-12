@@ -58,6 +58,12 @@ def cpu_info(runner, args):
         lambda: (P.parse_lscpu(runner.run("lscpu")), "lscpu"),
         lambda: (P.parse_cpuinfo(runner.read("/proc/cpuinfo")), "/proc/cpuinfo (limited: lscpu unavailable)"),
     ])
+    if data.get("max_mhz") is None:  # ARM/minimal systems: lscpu omits it, cpufreq exposes kHz
+        for key, path in (("max_mhz", "cpuinfo_max_freq"), ("min_mhz", "cpuinfo_min_freq")):
+            try:
+                data[key] = round(int(runner.read(f"/sys/devices/system/cpu/cpu0/cpufreq/{path}").strip()) / 1000)
+            except (ToolUnavailable, ValueError):
+                pass
     return {**data, "source": src}
 
 
@@ -118,9 +124,17 @@ def memory_info(runner, args):
 
 
 def storage_info(runner, args):
-    disks = P.parse_lsblk(runner.run("lsblk")) if runner.available("lsblk") else None
+    disks = None
+    for cmd in ("lsblk", "lsblk_basic"):  # second form works on older util-linux
+        if not runner.available(cmd):
+            continue
+        try:
+            disks = P.parse_lsblk(runner.run(cmd))
+            break
+        except (ExecutionFailed, ValueError, KeyError):
+            continue
     if disks is None:
-        raise ToolError("lsblk is not installed", "install util-linux")
+        raise ToolError("lsblk is not installed or could not be read", "install util-linux")
     dev = args.get("device")
     if dev:
         disks = [d for d in disks if d["name"] == dev]
@@ -135,7 +149,18 @@ def gpu_info(runner, args):
         out["gpus"] = [{"vendor": d["vendor"], "device": d["device"]} for d in P.pci_gpus(P.parse_lspci_mm(runner.run("lspci")))]
         out["sources"].append("lspci")
     except (ToolUnavailable, ExecutionFailed):
-        out["lspci"] = "unavailable (install pciutils)"
+        out["lspci"] = "unavailable (install pciutils for model names)"
+        try:  # minimal installs: PCI vendor/device ids from sysfs, no names
+            for card in sorted(n for n in runner.listdir("/sys/class/drm") if re.fullmatch(r"card\d{1,2}", n)):
+                base = f"/sys/class/drm/{card}/device/"
+                try:
+                    out["gpus"].append(P.parse_drm_ids(runner.read(base + "vendor"), runner.read(base + "device")))
+                except (ToolUnavailable, ValueError):
+                    continue
+            if out["gpus"]:
+                out["sources"].append("/sys/class/drm (ids only)")
+        except ToolUnavailable:
+            pass
     try:
         out["nvidia"] = P.parse_nvidia_smi(runner.run("nvidia_smi"))
         out["sources"].append("nvidia-smi")
@@ -150,7 +175,12 @@ def network_info(runner, args):
     try:
         devs = P.pci_network(P.parse_lspci_mm(runner.run("lspci")))
     except (ToolUnavailable, ExecutionFailed) as e:
-        raise ToolError(str(e), "install pciutils") from e
+        try:  # no pciutils: interface names only (never MAC addresses)
+            names = [n for n in runner.listdir("/sys/class/net") if P.classify_iface(n)]
+        except ToolUnavailable:
+            raise ToolError(str(e), "install pciutils") from e
+        return {"adapters": [{"type": P.classify_iface(n), "vendor": "unknown", "device": f"interface {n} (adapter model needs pciutils)"} for n in names],
+                "note": "pciutils not installed: showing network interfaces only."}
     return {"adapters": [{"type": d["class"], "vendor": d["vendor"], "device": d["device"]} for d in devs]}
 
 
@@ -162,10 +192,12 @@ def system_info(runner, args):
             return None
     d = "/sys/class/dmi/id/"
     osr = {}
-    try:
-        osr = P.parse_os_release(runner.read("/etc/os-release"))
-    except ToolUnavailable:
-        pass
+    for path in ("/etc/os-release", "/usr/lib/os-release"):
+        try:
+            osr = P.parse_os_release(runner.read(path))
+            break
+        except ToolUnavailable:
+            continue
     out = {
         "machine": {"vendor": rd(d + "sys_vendor"), "model": rd(d + "product_version") or rd(d + "product_name"),
                     "product_code": rd(d + "product_name"), "bios_version": rd(d + "bios_version"), "bios_date": rd(d + "bios_date")},
@@ -237,7 +269,7 @@ def execute_tool(runner, name: str, args: Any = None) -> Dict[str, Any]:
         return {"ok": False, "error": f"Unknown tool '{name}'. Only registered read-only tools can run."}
     t0 = time.perf_counter()
     try:
-        data = tool.func(runner, _validate(tool, args or {}))
+        data = tool.func(runner, _validate(tool, {} if args is None else args))
         return {"ok": True, "data": _clean(data), "ms": round((time.perf_counter() - t0) * 1000)}
     except ToolError as e:
         return {"ok": False, "error": str(e), "hint": e.hint}
