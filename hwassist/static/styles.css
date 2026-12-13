@@ -94,6 +94,10 @@ h1 em{font-family:var(--serif);font-style:italic;font-weight:400;color:var(--rus
 .prov{padding:16px 0 4px}
 .prov-title{font-size:1.45rem;font-weight:500;letter-spacing:-.025em;line-height:1.2;margin-bottom:6px}
 .prov-note{margin:8px 0 6px;padding:8px 11px;border-radius:10px;border:1px solid var(--warn);color:var(--warn);background:var(--surface);line-height:1.45}
+.prov-actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:8px}
+.prov-actions[hidden]{display:none}
+.chip-btn{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:4px 10px;font-size:.76rem;font-weight:500;color:var(--ink)}
+.chip-btn:hover:not(:disabled){border-color:var(--accent);color:var(--rust)}
 #hw-body{margin-top:8px}
 .card{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:13px 15px;margin-top:10px}
 .card-head{display:flex;align-items:center;gap:9px;margin-bottom:6px}

@@ -278,10 +278,74 @@
     return card;
   }
 
+  function sourceModeLabel(source) {
+    const s = state.status;
+    if (source === "live") return s && s.in_docker ? "DOCKER VM" : (s && s.in_wsl ? "WSL" : "LIVE HOST");
+    return s && s.hosted ? "HOSTED DEMO" : "SAMPLE DATA";
+  }
+
+  function buildExportReport(payload) {
+    const t = (payload && payload.tools) || {};
+    const pick = (k) => {
+      const r = t[k];
+      if (!r) return null;
+      return r.ok ? r.data : { unavailable: r.error || "unavailable", hint: r.hint || null };
+    };
+    return {
+      exported_at: payload && payload.generated_at ? new Date(payload.generated_at * 1000).toISOString() : new Date().toISOString(),
+      source: payload ? payload.source : null,
+      source_mode: sourceModeLabel(payload && payload.source),
+      label: payload ? payload.label : null,
+      host_os: (state.status && state.status.host_os) || null,
+      environment: (state.status && state.status.environment) || null,
+      hardware: {
+        system: pick("get_system_info"),
+        cpu: pick("get_cpu_info"),
+        memory: pick("get_memory_info"),
+        storage: pick("get_storage_info"),
+        gpu: pick("get_gpu_info"),
+        network: pick("get_network_hardware"),
+        battery: pick("get_battery_info"),
+      },
+      insights: (payload && payload.insights) || null,
+    };
+  }
+
+  function formatSpecsText(payload) {
+    const rep = buildExportReport(payload);
+    const hw = rep.hardware;
+    const na = (v) => (v === null || v === undefined || v === "" ? "Not available" : String(v));
+    const out = [
+      `Hardware Assistant Report (${rep.source_mode}${rep.label ? " · " + rep.label : ""})`,
+      `Collected: ${rep.exported_at}`,
+      `Host OS: ${na(rep.host_os)}`,
+    ];
+    for (const s of SECTIONS) {
+      out.push("", `[${s.title.toUpperCase()}]`);
+      const r = payload && payload.tools && payload.tools[s.tool];
+      if (!r || !r.ok) { out.push(`Unavailable: ${(r && r.error) || "no data"}`); continue; }
+      try {
+        s.rows(r.data).forEach(([k, v]) => { if (v !== null && v !== undefined && v !== "") out.push(`${k}: ${v}`); });
+      } catch (_) { out.push("Unavailable"); }
+    }
+    if (rep.insights && rep.insights.alerts) {
+      out.push("", "[SMART INSIGHTS]");
+      if (!rep.insights.alerts.length) out.push(rep.insights.summary);
+      else rep.insights.alerts.forEach((a) => out.push(`[${a.severity.toUpperCase()}] ${a.title} (${a.metric}): ${a.reason} ${a.recommendation}`));
+    }
+    return out.join("\n");
+  }
+
+  function flashActionMsg(msg) {
+    const elMsg = $("hw-action-msg"); if (!elMsg) return;
+    elMsg.textContent = msg;
+    setTimeout(() => { if ($("hw-action-msg").textContent === msg) $("hw-action-msg").textContent = ""; }, 2200);
+  }
+
   function renderHardware(payload) {
     const body = $("hw-body"); body.replaceChildren();
     state.lastHardware = payload;
-    if ($("export-hw")) $("export-hw").hidden = false;
+    if ($("hw-actions")) $("hw-actions").hidden = false;
     if (payload.insights) body.append(buildInsightsCard(payload.insights));
     const cpuR = payload.tools && payload.tools.get_cpu_info;
     if (cpuR && cpuR.ok && cpuR.data && cpuR.data.usage_percent != null) {
@@ -292,12 +356,9 @@
     const src = state.status && state.status.sources.find((x) => x.id === payload.source);
     const isLive = payload.source === "live";
     const badge = $("hw-badge");
-    const s = state.status;
     badge.hidden = false;
     badge.dataset.kind = isLive ? "live" : "sample";
-    badge.textContent = isLive
-      ? (s && s.in_docker ? "DOCKER VM" : (s && s.in_wsl ? "WSL" : "LIVE HOST"))
-      : (s && s.hosted ? "HOSTED DEMO" : "SAMPLE DATA");
+    badge.textContent = sourceModeLabel(payload.source);
     const noteEl = $("hw-note");
     if (isLive && state.status && state.status.environment_note) {
       noteEl.textContent = state.status.environment_note;
@@ -354,6 +415,7 @@
         const cur = $("hw-body").querySelector('[data-tool="get_cpu_info"]');
         const cpuSec = SECTIONS.find((x) => x.tool === "get_cpu_info");
         if (cur && cpuSec) cur.replaceWith(buildCard(cpuSec, r));
+        if (state.lastHardware && state.lastHardware.tools) state.lastHardware.tools.get_cpu_info = r;
       } catch (_) { /* ignore transient poll failure */ }
     }, 3000);
   }
@@ -408,11 +470,26 @@
   $("refresh").addEventListener("click", () => loadHardware(true, true));
   if ($("export-hw")) $("export-hw").addEventListener("click", () => {
     if (!state.lastHardware) return;
-    const blob = new Blob([JSON.stringify(state.lastHardware, null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a"); a.href = url; a.download = `hwassist-${state.lastHardware.source || "hardware"}.json`;
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    try {
+      const report = buildExportReport(state.lastHardware);
+      const blob = new Blob([JSON.stringify(report, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a"); a.href = url; a.download = `hwassist-${state.lastHardware.source || "hardware"}.json`;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      flashActionMsg("JSON exported");
+    } catch (_) {
+      flashActionMsg("Export failed");
+    }
+  });
+  if ($("copy-hw")) $("copy-hw").addEventListener("click", async () => {
+    if (!state.lastHardware) return;
+    try {
+      await navigator.clipboard.writeText(formatSpecsText(state.lastHardware));
+      flashActionMsg("Specs copied");
+    } catch (_) {
+      flashActionMsg("Copy failed");
+    }
   });
   document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("click", () => switchTab(b.dataset.tab)));
   window.addEventListener("offline", () => banner("You're offline. Messages will fail until the connection is back.", null, "net"));

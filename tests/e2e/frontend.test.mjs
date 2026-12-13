@@ -257,6 +257,21 @@ await test("source badge reflects SAMPLE DATA vs LIVE HOST and export button app
   assert.equal($(w, "hw-badge").hidden, false);
   assert.match($(w, "hw-badge").textContent, /SAMPLE DATA|HOSTED DEMO/);
   assert.equal($(w, "export-hw").hidden, false);
+  assert.equal($(w, "copy-hw").hidden, false);
+});
+
+await test("Copy Specs copies readable summary and handles clipboard failure", async () => {
+  const w = await open(); await ready(w); await chooseSource(w, "demo");
+  let copied = null;
+  Object.defineProperty(w.navigator, "clipboard", { value: { writeText: async (t) => { copied = t; } }, configurable: true });
+  $(w, "copy-hw").click(); await sleep(30);
+  assert.match(copied, /Hardware Assistant Report \(SAMPLE DATA/);
+  assert.match(copied, /\[PROCESSOR\]/); assert.match(copied, /\[MEMORY\]/); assert.match(copied, /\[STORAGE\]/);
+  assert.equal($(w, "hw-action-msg").textContent, "Specs copied");
+
+  Object.defineProperty(w.navigator, "clipboard", { value: { writeText: async () => { throw new Error("denied"); } }, configurable: true });
+  $(w, "copy-hw").click(); await sleep(30);
+  assert.equal($(w, "hw-action-msg").textContent, "Copy failed");
 });
 
 await test("Read hardware button smooth-scrolls to chat and focuses input on success, not on failure", async () => {

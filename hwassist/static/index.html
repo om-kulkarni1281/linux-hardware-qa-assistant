@@ -59,7 +59,6 @@
         <div class="card-top">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l9 5-9 5-9-5 9-5z M3 13l9 5 9-5 M3 17.5l9 5 9-5" transform="translate(0 -2)"/></svg>
           <h2 id="hw-title">Source</h2>
-          <button id="export-hw" type="button" class="ask" hidden title="Download hardware specs as JSON">Export</button>
           <span id="hw-badge" class="source-badge" hidden></span>
         </div>
         <div class="prov">
@@ -67,6 +66,11 @@
           <p id="hw-desc" class="muted small"></p>
           <p id="hw-note" class="prov-note small" hidden></p>
           <p id="hw-time" class="muted small"></p>
+          <div id="hw-actions" class="prov-actions" hidden>
+            <button id="export-hw" type="button" class="chip-btn" title="Download hardware report as JSON">Export JSON</button>
+            <button id="copy-hw" type="button" class="chip-btn" title="Copy readable hardware summary">Copy Specs</button>
+            <span id="hw-action-msg" class="small muted" aria-live="polite"></span>
+          </div>
         </div>
         <div id="hw-body" aria-live="polite"></div>
       </section>
