@@ -166,6 +166,7 @@ def test_environment_info_detects_docker_and_wsl(monkeypatch):
     assert info3["environment"] == "hosted" and info3["environment_note"] is None
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="requires Windows ctypes.windll")
 def test_windows_battery_edge_cases(monkeypatch):
     # 1. Unavailable design capacity + zero values -> None (never invent or divide by zero)
     r_zero = FakeWinRunner({
@@ -256,6 +257,7 @@ def test_linux_cpu_proc_stat_and_thermal():
     assert cpu["current_mhz"] == 2400 and cpu["temperature_c"] == 46.5
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="requires Windows ctypes.windll")
 def test_windows_memory_missing_modules_and_unusual_configs():
     # Missing modules & empty array -> slot_and_capacity_data unavailable, usage still works
     r_empty = FakeWinRunner({"win_mem_dimm": [], "win_mem_arr": []})
