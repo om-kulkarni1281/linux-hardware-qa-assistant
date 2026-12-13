@@ -3,7 +3,7 @@
    All text from the server or from hardware is inserted as text nodes, never parsed as HTML. */
 (() => {
   const $ = (id) => document.getElementById(id);
-  const state = { sessionId: null, busy: false, status: null, source: null, engine: "auto", history: [], histIdx: -1, bannerKind: null };
+  const state = { sessionId: null, busy: false, status: null, source: null, engine: "auto", history: [], histIdx: -1, bannerKind: null, lastHardware: null };
   const SUGGESTIONS = ["Can I add more RAM, and how much?", "Is my SSD NVMe?", "What CPU do I have?", "And what about the GPU?", "How healthy is my battery?"];
   const ENGINE_LABEL = { gemini: "Gemini", offline: "Offline engine", "safety filter": "Safety filter" };
   const SVG_NS = "http://www.w3.org/2000/svg";
@@ -174,6 +174,8 @@
 
   function renderHardware(payload) {
     const body = $("hw-body"); body.replaceChildren();
+    state.lastHardware = payload;
+    if ($("export-hw")) $("export-hw").hidden = false;
     for (const s of SECTIONS) {
       const r = payload.tools[s.tool];
       const askBtn = el("button", { type: "button", class: "ask", text: "Ask", "aria-label": `Ask about ${s.title.toLowerCase()}` }); askBtn.onclick = () => { switchTab("chat"); ask(s.ask); };
@@ -303,6 +305,14 @@
   $("new-chat").addEventListener("click", () => newChat());
   $("use-demo").addEventListener("click", () => { const t = $("use-demo").dataset.target; if (state.busy || !t) return; $("source").value = t; $("source").dispatchEvent(new Event("change")); });
   $("refresh").addEventListener("click", () => loadHardware(true));
+  if ($("export-hw")) $("export-hw").addEventListener("click", () => {
+    if (!state.lastHardware) return;
+    const blob = new Blob([JSON.stringify(state.lastHardware, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a"); a.href = url; a.download = `hwassist-${state.lastHardware.source || "hardware"}.json`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  });
   document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("click", () => switchTab(b.dataset.tab)));
   window.addEventListener("offline", () => banner("You're offline. Messages will fail until the connection is back.", null, "net"));
   window.addEventListener("online", () => clearBanner("net"));

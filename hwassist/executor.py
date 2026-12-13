@@ -15,10 +15,13 @@ Safety model
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
 import sys
+import threading
+import time
 from dataclasses import dataclass
 from typing import Dict, List
 
@@ -213,7 +216,30 @@ ALLOWED_WIN_QUERIES: Dict[str, str] = {
     "win_system_bios": "Get-CimInstance Win32_BIOS | Select-Object SMBIOSBIOSVersion,ReleaseDate | ConvertTo-Json -Compress",
     "win_system_os": "Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version,BuildNumber,OSArchitecture | ConvertTo-Json -Compress",
     "win_battery": "Get-CimInstance Win32_Battery | Select-Object DeviceID,EstimatedChargeRemaining,BatteryStatus,Chemistry,DesignCapacity,FullChargeCapacity | ConvertTo-Json -Compress",
+    "win_battery_wmi": "$s=Get-CimInstance -Namespace root/WMI -ClassName BatteryStaticData -EA SilentlyContinue|Select-Object -First 1 DesignedCapacity;$f=Get-CimInstance -Namespace root/WMI -ClassName BatteryFullChargedCapacity -EA SilentlyContinue|Select-Object -First 1 FullChargedCapacity;$c=Get-CimInstance -Namespace root/WMI -ClassName BatteryCycleCount -EA SilentlyContinue|Select-Object -First 1 CycleCount;@{DesignedCapacity=$s.DesignedCapacity;FullChargedCapacity=$f.FullChargedCapacity;CycleCount=$c.CycleCount}|ConvertTo-Json -Compress",
 }
+
+_WIN_BATCH_SCRIPT = (
+    "$ErrorActionPreference='SilentlyContinue';"
+    "$s=Get-CimInstance -Namespace root/WMI -ClassName BatteryStaticData|Select-Object -First 1 DesignedCapacity;"
+    "$f=Get-CimInstance -Namespace root/WMI -ClassName BatteryFullChargedCapacity|Select-Object -First 1 FullChargedCapacity;"
+    "$c=Get-CimInstance -Namespace root/WMI -ClassName BatteryCycleCount|Select-Object -First 1 CycleCount;"
+    "@{"
+    "win_cpu=@(Get-CimInstance Win32_Processor|Select-Object Name,Manufacturer,NumberOfCores,NumberOfLogicalProcessors,MaxClockSpeed,L2CacheSize,L3CacheSize,AddressWidth,VirtualizationFirmwareEnabled);"
+    "win_mem_dimm=@(Get-CimInstance Win32_PhysicalMemory|Select-Object DeviceLocator,Capacity,ConfiguredClockSpeed,SMBIOSMemoryType,Manufacturer);"
+    "win_mem_arr=@(Get-CimInstance Win32_PhysicalMemoryArray|Select-Object MaxCapacity,MaxCapacityEx,MemoryDevices);"
+    "win_storage=@(Get-PhysicalDisk|Select-Object FriendlyName,MediaType,BusType,Size,DeviceId);"
+    "win_partitions=@(Get-Partition|Where-Object{$_.DriveLetter}|Select-Object DiskNumber,PartitionNumber,DriveLetter,Size);"
+    "win_volumes=@(Get-Volume|Where-Object{$_.DriveLetter}|Select-Object DriveLetter,FileSystem,FileSystemLabel,Size,SizeRemaining);"
+    "win_gpu=@(Get-CimInstance Win32_VideoController|Select-Object Name,AdapterCompatibility,DriverVersion);"
+    "win_network=@(Get-CimInstance Win32_NetworkAdapter -Filter 'PhysicalAdapter=True'|Select-Object Name,Manufacturer,AdapterType,NetConnectionID,PNPDeviceID);"
+    "win_system_cs=@(Get-CimInstance Win32_ComputerSystem|Select-Object Manufacturer,Model,SystemFamily);"
+    "win_system_bios=@(Get-CimInstance Win32_BIOS|Select-Object SMBIOSBIOSVersion,ReleaseDate);"
+    "win_system_os=@(Get-CimInstance Win32_OperatingSystem|Select-Object Caption,Version,BuildNumber,OSArchitecture);"
+    "win_battery=@(Get-CimInstance Win32_Battery|Select-Object DeviceID,EstimatedChargeRemaining,BatteryStatus,Chemistry,DesignCapacity,FullChargeCapacity);"
+    "win_battery_wmi=@{DesignedCapacity=$s.DesignedCapacity;FullChargedCapacity=$f.FullChargedCapacity;CycleCount=$c.CycleCount}"
+    "}|ConvertTo-Json -Depth 4 -Compress"
+)
 
 _WIN_POWERSHELL = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
 _WIN_NVIDIA_PATHS = (
@@ -223,38 +249,30 @@ _WIN_NVIDIA_PATHS = (
 
 
 class WindowsLiveRunner:
-    """Runs allow-listed read-only CIM queries on native Windows."""
+    """Runs allow-listed read-only CIM queries on native Windows (with 15s batch cache)."""
 
     name = "live"
     platform_name = "windows"
+    BATCH_TTL_S = 15.0
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._batch_cache: Dict[str, str] = {}
+        self._batch_exp: float = 0.0
 
     def available(self, cmd_id: str) -> bool:
         if cmd_id == "nvidia_smi":
             return any(os.path.isfile(p) for p in _WIN_NVIDIA_PATHS)
         return cmd_id in ALLOWED_WIN_QUERIES and os.path.isfile(_WIN_POWERSHELL)
 
-    def run(self, cmd_id: str) -> str:
-        if cmd_id == "nvidia_smi":
-            exe = next((p for p in _WIN_NVIDIA_PATHS if os.path.isfile(p)), None)
-            if exe is None:
-                raise ToolUnavailable("nvidia-smi is not installed")
-            argv = [exe, "--query-gpu=name,memory.total,driver_version", "--format=csv,noheader"]
-            label = "nvidia-smi"
-        else:
-            query = ALLOWED_WIN_QUERIES.get(cmd_id)
-            if query is None:
-                raise ToolUnavailable(f"'{cmd_id}' is not an allow-listed Windows query")
-            if not os.path.isfile(_WIN_POWERSHELL):
-                raise ToolUnavailable("Windows PowerShell is not available")
-            argv = [_WIN_POWERSHELL, "-NoProfile", "-NonInteractive", "-Command", query]
-            label = cmd_id
+    def _exec(self, argv: List[str], label: str, timeout_s: int = 10) -> str:
         try:
             p = subprocess.run(
                 argv,
                 capture_output=True,
                 encoding="utf-8",
                 errors="replace",
-                timeout=max(TIMEOUT_S, 10),
+                timeout=timeout_s,
                 shell=False,
                 stdin=subprocess.DEVNULL,
             )
@@ -267,6 +285,45 @@ class WindowsLiveRunner:
         if len(p.stdout) > MAX_BYTES:
             raise ExecutionFailed(f"{label} produced more than {MAX_BYTES // 1000} KB of output")
         return p.stdout
+
+    def _ensure_batch(self) -> None:
+        if not os.path.isfile(_WIN_POWERSHELL):
+            return
+        with self._lock:
+            if time.monotonic() < self._batch_exp and self._batch_cache:
+                return
+            try:
+                raw = self._exec(
+                    [_WIN_POWERSHELL, "-NoProfile", "-NonInteractive", "-Command", _WIN_BATCH_SCRIPT],
+                    "win_batch",
+                    timeout_s=15,
+                )
+                parsed = json.loads(raw)
+                if isinstance(parsed, dict):
+                    self._batch_cache = {k: json.dumps(v) for k, v in parsed.items()}
+                    self._batch_exp = time.monotonic() + self.BATCH_TTL_S
+            except (ExecutionFailed, ValueError):
+                pass
+
+    def run(self, cmd_id: str) -> str:
+        if cmd_id == "nvidia_smi":
+            exe = next((p for p in _WIN_NVIDIA_PATHS if os.path.isfile(p)), None)
+            if exe is None:
+                raise ToolUnavailable("nvidia-smi is not installed")
+            return self._exec(
+                [exe, "--query-gpu=name,memory.total,driver_version", "--format=csv,noheader"],
+                "nvidia-smi",
+            )
+        query = ALLOWED_WIN_QUERIES.get(cmd_id)
+        if query is None:
+            raise ToolUnavailable(f"'{cmd_id}' is not an allow-listed Windows query")
+        if not os.path.isfile(_WIN_POWERSHELL):
+            raise ToolUnavailable("Windows PowerShell is not available")
+        self._ensure_batch()
+        with self._lock:
+            if time.monotonic() < self._batch_exp and cmd_id in self._batch_cache:
+                return self._batch_cache[cmd_id]
+        return self._exec([_WIN_POWERSHELL, "-NoProfile", "-NonInteractive", "-Command", query], cmd_id)
 
 
 def make_live_runner():

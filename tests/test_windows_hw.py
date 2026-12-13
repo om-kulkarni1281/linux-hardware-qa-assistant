@@ -70,6 +70,7 @@ SAMPLE_WIN = {
     "win_system_bios": {"SMBIOSBIOSVersion": "Q78 Ver. 01.29.01", "ReleaseDate": None},
     "win_system_os": {"Caption": "Microsoft Windows 11 Pro", "Version": "10.0.26300", "OSArchitecture": "64-bit"},
     "win_battery": {"DeviceID": "BAT0", "EstimatedChargeRemaining": 75, "BatteryStatus": 1, "Chemistry": 6},
+    "win_battery_wmi": {"DesignedCapacity": 50000, "FullChargedCapacity": 42500, "CycleCount": 140},
 }
 
 
@@ -117,6 +118,8 @@ def test_windows_tools_canonical_schema_and_offline_answers():
 
     bat = execute_tool(r, "get_battery_info")
     assert bat["ok"] and bat["data"]["battery_present"] and bat["data"]["batteries"][0]["charge_percent"] == 75
+    assert bat["data"]["batteries"][0]["health_percent_of_design_capacity"] == 85.0
+    assert bat["data"]["batteries"][0]["cycle_count"] == 140
 
     ag = Agent(r, OfflineBackend(capability_summary(r)))
     assert "32 GB" in ag.ask("Can I add more RAM?").text

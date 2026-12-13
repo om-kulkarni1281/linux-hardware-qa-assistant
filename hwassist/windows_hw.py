@@ -406,16 +406,24 @@ def battery_info(runner, args: Dict[str, Any]) -> Dict[str, Any]:
     except (ToolUnavailable, ExecutionFailed, ValueError):
         rows = []
     if rows:
+        wmi_bat = {}
+        try:
+            wmi_rows = _query_list(runner, "win_battery_wmi")
+            wmi_bat = wmi_rows[0] if wmi_rows else {}
+        except (ToolUnavailable, ExecutionFailed, ValueError):
+            wmi_bat = {}
         out = []
         for idx, b in enumerate(rows):
-            full = b.get("FullChargeCapacity")
-            design = b.get("DesignCapacity")
+            full = b.get("FullChargeCapacity") or (wmi_bat.get("FullChargedCapacity") if idx == 0 else None)
+            design = b.get("DesignCapacity") or (wmi_bat.get("DesignedCapacity") if idx == 0 else None)
+            cyc = wmi_bat.get("CycleCount") if idx == 0 else None
+            cyc_val = int(cyc) if cyc is not None and int(cyc) > 0 else None
             out.append({
                 "name": (b.get("DeviceID") or f"BAT{idx}")[:32],
                 "charge_percent": int(b["EstimatedChargeRemaining"]) if b.get("EstimatedChargeRemaining") is not None else None,
                 "status": _BATTERY_STATUS.get(int(b.get("BatteryStatus") or 0), "Unknown"),
                 "technology": _BATTERY_CHEM.get(int(b.get("Chemistry") or 0), "Unknown"),
-                "cycle_count": None,
+                "cycle_count": cyc_val,
                 "health_percent_of_design_capacity": P.battery_health(full, design),
             })
         return {"battery_present": True, "batteries": out}
