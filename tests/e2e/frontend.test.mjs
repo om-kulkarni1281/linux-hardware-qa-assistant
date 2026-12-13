@@ -40,7 +40,8 @@ console.log("Frontend E2E against " + BASE);
 await test("page loads, status + controls populated, no error banner", async () => {
   const w = await open(); await ready(w);
   assert.equal($(w, "banner").hidden, true);
-  assert.ok($(w, "source").options.length >= 3 && $(w, "engine").options.length === 2);
+  assert.ok($(w, "source").options.length === 2 && $(w, "engine").options.length === 2);
+  assert.ok(![...$(w, "source").options].some((o) => o.value === "demo_noroot"));
   assert.equal(w.document.querySelectorAll("#suggest button").length, 5);
 });
 
@@ -65,13 +66,6 @@ await test("follow-up keeps context (' how much of it is free?')", async () => {
   assert.match(m.textContent, /available right now/);
   const g = await say(w, "and what about the GPU?");
   assert.match(g.textContent, /Iris Xe/);
-});
-
-await test("no-root source degrades honestly", async () => {
-  const w = await open(); await ready(w); await chooseSource(w, "demo_noroot");
-  assert.match($(w, "hw-body").textContent, /needs root/);
-  const m = await say(w, "can I upgrade my ram?");
-  assert.match(m.textContent, /can't see slot or maximum-capacity/);
 });
 
 await test("dangerous request is refused and runs no tools", async () => {

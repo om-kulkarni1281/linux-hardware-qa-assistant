@@ -263,7 +263,7 @@
     try {
       const s = await api("/api/status", {}, 10000); state.status = s; clearBanner("error");
       const src = $("source"), eng = $("engine");
-      s.sources.forEach((x) => { const o = el("option", { value: x.id, text: x.label, title: x.description }); if (!x.available) { o.disabled = true; o.text += ` (${x.reason || "unavailable"})`; } src.append(o); });
+      s.sources.filter((x) => x.id !== "demo_noroot").forEach((x) => { const o = el("option", { value: x.id, text: x.label, title: x.description }); if (!x.available) { o.disabled = true; o.text += ` (${x.reason || "unavailable"})`; } src.append(o); });
       s.engines.forEach((x) => eng.append(el("option", { value: x.id, text: x.label })));
       state.source = s.default_source; src.value = state.source; eng.value = state.engine; $("q").maxLength = s.max_message_chars || 500;
       const restart = (why) => { const had = !!log().querySelector(".msg"); newChat(false); if (had) addSystem(`${why}. Started a new conversation.`); };
