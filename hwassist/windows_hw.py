@@ -485,7 +485,7 @@ def storage_info(runner, args: Dict[str, Any]) -> Dict[str, Any]:
             "model": model,
             "manufacturer": (r.get("Manufacturer") or "").strip() or None,
             "size_bytes": size,
-            "size_human": P.human_bytes(size),
+            "size_human": P.human_bytes(size, decimal=True),
             "kind": _win_disk_kind(media, bus),
             "transport": bus.lower() or None,
             "health_status": (r.get("HealthStatus") or "").strip() or None,
@@ -570,8 +570,11 @@ def system_info(runner, args: Dict[str, Any]) -> Dict[str, Any]:
     bios = bios_rows[0] if bios_rows else {}
     os_row = os_rows[0] if os_rows else {}
     rel_date = bios.get("ReleaseDate")
-    if isinstance(rel_date, str) and "/Date(" in rel_date:
-        rel_date = None
+    if isinstance(rel_date, str):
+        m_dt = re.search(r"/Date\((\d+)\)/", rel_date)
+        if m_dt:
+            import datetime
+            rel_date = datetime.datetime.fromtimestamp(int(m_dt.group(1)) / 1000, tz=datetime.timezone.utc).strftime("%Y-%m-%d")
     ver = (os_row.get("Version") or "").strip()
     arch = (os_row.get("OSArchitecture") or "").strip()
     kernel = f"Windows {ver} ({arch})".strip() if ver else (arch or None)
