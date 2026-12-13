@@ -39,7 +39,7 @@ from .benchmark import get_latest_benchmark, run_benchmarks, set_latest_benchmar
 from .cli import build_agent
 from .executor import FixtureRunner, LiveRunner, make_live_runner
 from .fixtures import SAMPLE_LAPTOP
-from .insights import advise_upgrades, analyze_hardware, analyze_root_causes, compute_health_score
+from .insights import advise_upgrades, analyze_hardware, analyze_root_causes, compute_health_score, extract_live_metrics, get_ram_trend, record_live_sample
 from .tools import TOOLS, execute_tool
 
 log = logging.getLogger("hwassist.web")
@@ -303,6 +303,29 @@ def cpu_live(request: Request, source: SourceId = "live"):
     if not SOURCES[source]["available"]:
         raise HTTPException(403, f"Live hardware detection is unavailable here ({SOURCES[source]['reason']}). Choose the sample laptop.")
     return {"source": source, "generated_at": int(time.time()), "cpu": execute_tool(make_runner(source), "get_cpu_info")}
+
+
+@app.get("/api/live")
+def live_metrics(request: Request, source: SourceId = "live"):
+    _rate_limit(request, "live", max(HW_RATE_PER_MIN * 2, 60))
+    if not SOURCES[source]["available"]:
+        raise HTTPException(403, f"Live hardware detection is unavailable here ({SOURCES[source]['reason']}). Choose the sample laptop.")
+    runner = make_runner(source)
+    tools_out = {
+        name: execute_tool(runner, name)
+        for name in ("get_cpu_info", "get_memory_info", "get_storage_info", "get_gpu_info", "get_battery_info")
+    }
+    metrics = extract_live_metrics(tools_out)
+    record_live_sample(source, metrics)
+    return {
+        "source": source,
+        "label": SOURCES[source]["label"],
+        "is_live": source == "live",
+        "generated_at": int(time.time()),
+        "metrics": metrics,
+        "ram_trend": get_ram_trend(source),
+        "cpu": tools_out["get_cpu_info"],
+    }
 
 
 @app.post("/api/chat")

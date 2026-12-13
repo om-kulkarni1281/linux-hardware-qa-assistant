@@ -3,7 +3,7 @@
    All text from the server or from hardware is inserted as text nodes, never parsed as HTML. */
 (() => {
   const $ = (id) => document.getElementById(id);
-  const state = { sessionId: null, busy: false, status: null, source: null, engine: "auto", history: [], histIdx: -1, bannerKind: null, lastHardware: null, cpuHistory: [], cpuTimer: null };
+  const state = { sessionId: null, busy: false, status: null, source: null, engine: "auto", history: [], histIdx: -1, bannerKind: null, lastHardware: null, cpuHistory: [], cpuTimer: null, monitorActive: false, monitorIntervalMs: 5000, monitorTimer: null, monitorInFlight: false, lastMonitorAt: null, lastLiveMetrics: null };
   const SUGGESTIONS = ["Can I add more RAM, and how much?", "Is my SSD NVMe?", "What CPU do I have?", "And what about the GPU?", "How healthy is my battery?"];
   const ENGINE_LABEL = { gemini: "AI Assistant", offline: "Offline Mode", "safety filter": "Safety filter" };
   const ENGINE_OPTION_LABEL = { auto: "AI Assistant (Automatic)", offline: "Offline Mode" };
@@ -327,6 +327,55 @@
     return card;
   }
 
+  function buildLiveMonitorCard() {
+    const askBtn = el("button", { type: "button", class: "ask", text: "Ask", "aria-label": "Ask about live hardware status" });
+    askBtn.onclick = () => { switchTab("chat"); ask("Explain my current hardware status."); };
+    const card = el("div", { class: "card", id: "live-monitor-card" },
+      el("div", { class: "card-head" }, icon("cpu"), el("h3", { text: "Live Monitoring" }), askBtn));
+
+    const toggleBtn = el("button", { type: "button", class: "chip-btn", id: "monitor-toggle", text: state.monitorActive ? "Stop" : "Start" });
+    const intSel = el("select", { id: "monitor-interval", class: "chip-btn", "aria-label": "Polling interval" },
+      el("option", { value: "3000", text: "3s" }),
+      el("option", { value: "5000", text: "5s" }),
+      el("option", { value: "10000", text: "10s" }));
+    intSel.value = String(state.monitorIntervalMs);
+    const statusPill = el("span", { class: `sev ${state.monitorActive ? "healthy" : "info"}`, id: "monitor-status", text: state.monitorActive ? "ACTIVE" : "PAUSED" });
+    const updatedEl = el("span", { class: "small muted", id: "monitor-updated", text: state.lastMonitorAt ? `Updated ${state.lastMonitorAt}` : "Not polled yet" });
+    const rowsEl = el("div", { id: "monitor-rows" });
+    const errEl = el("p", { class: "insight-msg bad", id: "monitor-err", hidden: true });
+
+    const renderMetrics = (m) => {
+      rowsEl.replaceChildren();
+      if (!m) {
+        rowsEl.append(el("p", { class: "insight-msg", text: state.source === "live" ? "Click Start to poll live CPU, RAM, storage, GPU, and battery metrics." : "Sample data is static; switch to live host to monitor real hardware." }));
+        return;
+      }
+      const addRow = (k, v) => rowsEl.append(el("div", { class: "row" }, el("span", { class: "k", text: k }), el("span", { class: "lead", "aria-hidden": "true" }), el("span", { class: "v", text: v })));
+      addRow("CPU", m.cpu_usage_percent != null ? `${m.cpu_usage_percent}%${m.cpu_temp_c != null ? ` · ${m.cpu_temp_c} °C` : ""}` : "Unavailable");
+      addRow("RAM", m.ram_used_percent != null ? `${m.ram_used_percent}% used · ${m.ram_available_human || "?"} free` : "Unavailable");
+      if (m.storage_worst_label) addRow("Storage", m.storage_worst_label);
+      addRow("GPU", m.gpu_usage_percent != null ? `${m.gpu_usage_percent}%${m.gpu_memory ? ` · ${m.gpu_memory}` : ""}${m.gpu_temp_c != null ? ` · ${m.gpu_temp_c} °C` : ""}` : "Sensors unavailable");
+      if (m.battery_percent != null) addRow("Battery", `${m.battery_percent}%${m.battery_status ? ` · ${m.battery_status}` : ""}`);
+    };
+    renderMetrics(state.lastLiveMetrics);
+
+    toggleBtn.onclick = () => {
+      if (state.monitorActive) stopLiveMonitoring();
+      else startLiveMonitoring();
+    };
+    intSel.onchange = () => {
+      state.monitorIntervalMs = Math.max(3000, Math.min(30000, Number(intSel.value) || 5000));
+      if (state.monitorActive) startLiveMonitoring();
+    };
+
+    card.append(
+      el("div", { class: "prov-actions" }, toggleBtn, intSel, statusPill, updatedEl),
+      rowsEl,
+      errEl
+    );
+    return card;
+  }
+
   function buildUpgradesCard(adv) {
     const askBtn = el("button", { type: "button", class: "ask", text: "Ask", "aria-label": "Ask about upgrade recommendations" });
     askBtn.onclick = () => { switchTab("chat"); ask("What hardware upgrade would benefit me most?"); };
@@ -509,6 +558,7 @@
     state.lastHardware = payload;
     if ($("hw-actions")) $("hw-actions").hidden = false;
     if (payload.health_score) body.append(buildHealthScoreCard(payload.health_score));
+    body.append(buildLiveMonitorCard());
     if (payload.insights) body.append(buildInsightsCard(payload.insights));
     if (payload.root_cause) body.append(buildRootCauseCard(payload.root_cause));
     if (payload.upgrades) body.append(buildUpgradesCard(payload.upgrades));
@@ -563,25 +613,52 @@
   function stopCpuPolling() {
     if (state.cpuTimer) { clearInterval(state.cpuTimer); state.cpuTimer = null; }
   }
-  function syncCpuPolling() {
-    stopCpuPolling();
-    if (state.source !== "live") return;
-    state.cpuTimer = setInterval(async () => {
-      if (document.visibilityState === "hidden" || state.source !== "live") return;
-      try {
-        const res = await api(`/api/cpu?source=${encodeURIComponent(state.source)}`, {}, 8000);
-        const r = res && res.cpu;
-        if (!r || !r.ok || !r.data) return;
-        if (r.data.usage_percent != null) {
-          state.cpuHistory.push(r.data.usage_percent);
+  function stopLiveMonitoring() {
+    state.monitorActive = false;
+    if (state.monitorTimer) { clearInterval(state.monitorTimer); state.monitorTimer = null; }
+    const btn = $("monitor-toggle"), st = $("monitor-status");
+    if (btn) btn.textContent = "Start";
+    if (st) { st.className = "sev info"; st.textContent = "PAUSED"; }
+  }
+  async function pollLiveOnce() {
+    if (!state.monitorActive || state.monitorInFlight || document.visibilityState === "hidden") return;
+    state.monitorInFlight = true;
+    const errEl = $("monitor-err");
+    try {
+      const res = await api(`/api/live?source=${encodeURIComponent(state.source)}`, {}, 8000);
+      if (!state.monitorActive) return;
+      state.lastLiveMetrics = res.metrics || null;
+      state.lastMonitorAt = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+      if (errEl) errEl.hidden = true;
+      const cur = $("live-monitor-card");
+      if (cur) cur.replaceWith(buildLiveMonitorCard());
+      if (res.cpu && res.cpu.ok && res.cpu.data) {
+        if (res.cpu.data.usage_percent != null) {
+          state.cpuHistory.push(res.cpu.data.usage_percent);
           if (state.cpuHistory.length > 20) state.cpuHistory.shift();
         }
-        const cur = $("hw-body").querySelector('[data-tool="get_cpu_info"]');
+        const cpuCard = $("hw-body").querySelector('[data-tool="get_cpu_info"]');
         const cpuSec = SECTIONS.find((x) => x.tool === "get_cpu_info");
-        if (cur && cpuSec) cur.replaceWith(buildCard(cpuSec, r));
-        if (state.lastHardware && state.lastHardware.tools) state.lastHardware.tools.get_cpu_info = r;
-      } catch (_) { /* ignore transient poll failure */ }
-    }, 3000);
+        if (cpuCard && cpuSec) cpuCard.replaceWith(buildCard(cpuSec, res.cpu));
+      }
+    } catch (e) {
+      if (errEl) { errEl.textContent = e.message || "Polling failed"; errEl.hidden = false; }
+    } finally {
+      state.monitorInFlight = false;
+    }
+  }
+  function startLiveMonitoring() {
+    if (state.monitorTimer) { clearInterval(state.monitorTimer); state.monitorTimer = null; }
+    state.monitorActive = true;
+    const btn = $("monitor-toggle"), st = $("monitor-status");
+    if (btn) btn.textContent = "Stop";
+    if (st) { st.className = "sev healthy"; st.textContent = "ACTIVE"; }
+    pollLiveOnce();
+    state.monitorTimer = setInterval(pollLiveOnce, state.monitorIntervalMs);
+  }
+  function syncCpuPolling() {
+    stopCpuPolling();
+    if (state.source !== "live") { stopLiveMonitoring(); return; }
   }
 
   /* ---------- setup & controls ---------- */
@@ -642,6 +719,7 @@
     }
   });
   document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("click", () => switchTab(b.dataset.tab)));
+  window.addEventListener("pagehide", () => { stopCpuPolling(); stopLiveMonitoring(); });
   window.addEventListener("offline", () => banner("You're offline. Messages will fail until the connection is back.", null, "net"));
   window.addEventListener("online", () => clearBanner("net"));
 

@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import os
 import re
-from typing import Any, Dict, List, Optional
+from collections import deque
+from threading import Lock
+from typing import Any, Deque, Dict, List, Optional
 
 DEFAULT_THRESHOLDS: Dict[str, float] = {
     "cpu_usage_warn": float(os.environ.get("HWA_CPU_WARN", "80")),
@@ -1040,3 +1042,64 @@ def format_upgrade_advice_text(adv: Dict[str, Any]) -> str:
             line += f" Missing/Note: {r['missing_info']}"
         lines.append(line)
     return "\n".join(lines)
+
+
+_LIVE_LOCK = Lock()
+_LIVE_SAMPLES: Dict[str, Deque[Dict[str, Any]]] = {}
+
+
+def extract_live_metrics(tools: Dict[str, dict]) -> Dict[str, Any]:
+    """Extract live monitoring metrics from tool results without inventing missing fields."""
+    cpu_d = (tools.get("get_cpu_info") or {}).get("data") if (tools.get("get_cpu_info") or {}).get("ok") else {}
+    mem_u = ((tools.get("get_memory_info") or {}).get("data") or {}).get("usage") if (tools.get("get_memory_info") or {}).get("ok") else {}
+    st_d = (tools.get("get_storage_info") or {}).get("data") if (tools.get("get_storage_info") or {}).get("ok") else {}
+    gpu_d = (tools.get("get_gpu_info") or {}).get("data") if (tools.get("get_gpu_info") or {}).get("ok") else {}
+    bat_d = (tools.get("get_battery_info") or {}).get("data") if (tools.get("get_battery_info") or {}).get("ok") else {}
+
+    worst_pct = None
+    worst_label = None
+    for disk in (st_d or {}).get("disks", []):
+        for p in disk.get("partitions", []):
+            pct = p.get("used_percent")
+            if pct is not None and (worst_pct is None or pct > worst_pct):
+                worst_pct = pct
+                worst_label = f"{p.get('name') or p.get('mountpoint') or 'disk'} ({pct}% used, {p.get('free_human', '?')} free)"
+
+    nv = (gpu_d or {}).get("nvidia") or []
+    g0 = nv[0] if isinstance(nv, list) and nv else {}
+    bats = (bat_d or {}).get("batteries") or []
+    b0 = bats[0] if (bat_d or {}).get("battery_present") and bats else {}
+
+    return {
+        "cpu_usage_percent": (cpu_d or {}).get("usage_percent"),
+        "cpu_temp_c": (cpu_d or {}).get("temperature_c"),
+        "ram_used_percent": (mem_u or {}).get("used_percent"),
+        "ram_available_human": (mem_u or {}).get("available_human"),
+        "storage_worst_percent": worst_pct,
+        "storage_worst_label": worst_label,
+        "gpu_usage_percent": g0.get("usage_percent"),
+        "gpu_memory": f"{g0.get('vram_used')} / {g0.get('vram')}" if g0.get("vram") and g0.get("vram_used") else g0.get("vram"),
+        "gpu_temp_c": g0.get("temperature_c"),
+        "battery_percent": b0.get("charge_percent"),
+        "battery_status": b0.get("status"),
+    }
+
+
+def record_live_sample(source: str, metrics: Dict[str, Any]) -> None:
+    with _LIVE_LOCK:
+        q = _LIVE_SAMPLES.setdefault(source, deque(maxlen=12))
+        q.append(metrics)
+
+
+def get_ram_trend(source: str) -> Optional[str]:
+    with _LIVE_LOCK:
+        q = list(_LIVE_SAMPLES.get(source, ()))
+    vals = [s.get("ram_used_percent") for s in q if s.get("ram_used_percent") is not None]
+    if len(vals) < 2:
+        return None
+    diff = vals[-1] - vals[0]
+    if diff >= 3:
+        return f"increasing (+{diff}% over last {len(vals)} samples)"
+    if diff <= -3:
+        return f"decreasing ({diff}% over last {len(vals)} samples)"
+    return f"stable ({vals[-1]}% across last {len(vals)} samples)"

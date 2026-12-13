@@ -16,7 +16,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from .benchmark import format_benchmark_text
 from .guard import HELP
-from .insights import analyze_hardware, format_health_score_text, format_root_cause_text, format_upgrade_advice_text
+from .insights import analyze_hardware, format_health_score_text, format_root_cause_text, format_upgrade_advice_text, get_ram_trend
 from .tools import TOOLS
 
 
@@ -197,7 +197,7 @@ _TOPICS = [
     ("get_network_hardware", r"\b(wi-?fi|wireless|ethernet|network|lan)\b"),
     ("get_system_info", r"\b(model|bios|distro|kernel|linux|windows|os|manufacturer|vendor|machine|laptop)\b"),
 ]
-_OVERVIEW = r"\b(specs?|overview|everything|summary|summari[sz]e|all hardware)\b"
+_OVERVIEW = r"\b(specs?|overview|everything|summary|summari[sz]e|all hardware|hardware\s+status)\b"
 _UPGRADE_Q = re.compile(r"\b(which\s+ssd\s+is\s+compatible|compatible\s+ssd|upgrade\s+would\s+benefit|benefit\s+me\s+most|upgrade\s+recommendations?|upgrade\s+advisor|can\s+i\s+upgrade\s+my\s+(?:laptop|gpu|storage|ssd)|upgrade\s+my\s+(?:laptop|storage|ssd|gpu))\b", re.I)
 _BENCH_Q = re.compile(r"\b(benchmarks?|cpu\s+perform\w*|storage\s+perform\w*|memory\s+perform\w*|disk\s+speed|read/write\s+speed|throughput)\b", re.I)
 _RCA_Q = re.compile(r"\b(root\s*cause|diagnos\w*|bottleneck\w*|slow(?:ing|down)?|sluggish|lag(?:ging)?|freez(?:ing|e)|overheat\w*|why\s+(?:is|might)\s+(?:my\s+)?(?:laptop|pc|system|computer)\b.*\b(?:slow|lag|hot|struggl))\b", re.I)
@@ -247,7 +247,13 @@ def _r_mem(d, q=""):
         if u.get("committed_human"):
             extra.append(f"{u['committed_human']} committed")
         tail = f" ({', '.join(extra)})." if extra else "."
-        return f"{u['used_human']} of {u['total_human']} is in use and {u['available_human']} is available right now{tail}"
+        base = f"{u['used_human']} of {u['total_human']} is in use and {u['available_human']} is available right now{tail}"
+        if re.search(r"\b(increas\w*|trend|rising|growing|going up)\b", q):
+            trend = get_ram_trend("live")
+            if trend:
+                return f"{base} Recent live monitoring shows RAM usage is {trend}."
+            return f"{base} Only a single snapshot is available so far — start Live Monitoring to track whether RAM usage is increasing."
+        return base
     out = []
     if p and p["modules"]:
         mods = ", ".join(f"{m['size_human']} {m['type'] or ''}{' @ ' + m['speed'] if m['speed'] else ''}".strip() for m in p["modules"])
