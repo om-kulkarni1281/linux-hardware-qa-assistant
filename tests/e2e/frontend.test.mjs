@@ -252,11 +252,11 @@ await test("settings controls are locked while a request is running", async () =
   await until(() => !$(w, "q").disabled, "released");
 });
 
-await test("source badge reflects SAMPLE DATA vs LIVE HOST and export button appears", async () => {
+await test("source badge reflects SAMPLE DATA vs LIVE HOST and Copy Specs button appears", async () => {
   const w = await open(); await ready(w); await chooseSource(w, "demo");
   assert.equal($(w, "hw-badge").hidden, false);
   assert.match($(w, "hw-badge").textContent, /SAMPLE DATA|HOSTED DEMO/);
-  assert.equal($(w, "export-hw").hidden, false);
+  assert.equal($(w, "export-hw"), null);
   assert.equal($(w, "copy-hw").hidden, false);
 });
 

@@ -466,20 +466,6 @@
   });
   $("new-chat").addEventListener("click", () => newChat());
   $("refresh").addEventListener("click", () => loadHardware(true, true));
-  if ($("export-hw")) $("export-hw").addEventListener("click", () => {
-    if (!state.lastHardware) return;
-    try {
-      const report = buildExportReport(state.lastHardware);
-      const blob = new Blob([JSON.stringify(report, null, 2)], { type: "application/json" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a"); a.href = url; a.download = `hwassist-${state.lastHardware.source || "hardware"}.json`;
-      document.body.appendChild(a); a.click(); a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-      flashActionMsg("JSON exported");
-    } catch (_) {
-      flashActionMsg("Export failed");
-    }
-  });
   if ($("copy-hw")) $("copy-hw").addEventListener("click", async () => {
     if (!state.lastHardware) return;
     try {
