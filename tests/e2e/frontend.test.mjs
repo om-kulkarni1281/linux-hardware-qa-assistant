@@ -54,11 +54,11 @@ await test("hardware panel shows real parsed data (demo laptop)", async () => {
   for (const s of ["i5-1235U", "ThinkPad E14", "DIMM A", "64 GB", "NVMe SSD", "Iris Xe", "72.3% of design"]) assert.ok(t.includes(s), "missing " + s);
 });
 
-await test("RAM upgrade question -> correct answer + tool trace", async () => {
+await test("RAM upgrade question -> correct answer without tool trace clutter", async () => {
   const w = await open(); await ready(w); await chooseSource(w, "demo");
   const m = await say(w, "Can I add more RAM, and how much?");
   assert.match(m.textContent, /1 of 2 memory slots/); assert.match(m.textContent, /64 GB/); assert.match(m.textContent, /32 GB/);
-  assert.match(m.querySelector("details summary").textContent, /1 tool call/);
+  assert.equal(m.querySelector("details"), null);
   assert.equal($(w, "q").disabled, false);
 });
 
@@ -199,19 +199,24 @@ await test("section 'Ask' button sends the matching question", async () => {
   assert.equal(w.document.body.dataset.tab, "chat");
 });
 
-await test("Copy button copies the answer text", async () => {
+await test("Copy icon button copies the answer text and shows copied state", async () => {
   const w = await open(); await ready(w); await chooseSource(w, "demo");
   let copied = null; Object.defineProperty(w.navigator, "clipboard", { value: { writeText: async (t) => { copied = t; } }, configurable: true });
   const m = await say(w, "what cpu do I have");
-  const b = m.querySelector(".meta button"); b.click(); await sleep(30);
-  assert.match(copied, /i5-1235U/); assert.equal(b.textContent, "Copied");
+  const b = m.querySelector(".meta .copy-btn");
+  assert.ok(b.querySelector("svg"));
+  b.click(); await sleep(30);
+  assert.match(copied, /i5-1235U/);
+  assert.equal(b.classList.contains("copied"), true);
+  assert.equal(b.getAttribute("aria-label"), "Copied");
 });
 
 await test("engine selector switches to offline mode cleanly", async () => {
   const w = await open(); await ready(w);
   $(w, "engine").value = "offline"; $(w, "engine").dispatchEvent(new w.Event("change")); await sleep(30);
+  assert.equal($(w, "engine").value, "offline");
   const m = await say(w, "what cpu do I have");
-  assert.match(m.querySelector(".meta").textContent, /Offline engine/);
+  assert.match(m.textContent, /i5-1235U/);
 });
 
 await test("browser going offline shows a banner; coming back clears it", async () => {
@@ -236,10 +241,11 @@ await test("hardware panel failure shows message + working 'Try again'", async (
   await until(() => $(w, "hw-body").querySelector(".card"), "hw recovered");
 });
 
-await test("safety-filter answers are labelled as such", async () => {
+await test("safety-filter answers refuse unsafe commands cleanly", async () => {
   const w = await open(); await ready(w);
   const m = await say(w, "sudo rm -rf /");
-  assert.match(m.querySelector(".meta").textContent, /Safety filter/);
+  assert.match(m.textContent, /read-only/);
+  assert.equal(m.querySelector("details"), null);
 });
 
 await test("settings controls are locked while a request is running", async () => {

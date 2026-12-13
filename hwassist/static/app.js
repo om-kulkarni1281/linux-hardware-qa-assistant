@@ -86,23 +86,53 @@
     return append(el("div", { class: "msg bot", "aria-busy": "true" }, el("div", { class: "body" },
       el("span", { class: "dots", "aria-hidden": "true" }, el("i"), el("i"), el("i")), el("span", { class: "muted small", text: " Checking the hardware data…" }))), true);
   }
+  function copyIcon(checked = false) {
+    const ns = "http://www.w3.org/2000/svg";
+    const s = document.createElementNS(ns, "svg");
+    s.setAttribute("viewBox", "0 0 24 24");
+    s.setAttribute("aria-hidden", "true");
+    if (checked) {
+      const p = document.createElementNS(ns, "path");
+      p.setAttribute("d", "M20 6L9 17l-5-5");
+      s.append(p);
+    } else {
+      const r = document.createElementNS(ns, "rect");
+      r.setAttribute("x", "9"); r.setAttribute("y", "9");
+      r.setAttribute("width", "13"); r.setAttribute("height", "13"); r.setAttribute("rx", "2");
+      const p = document.createElementNS(ns, "path");
+      p.setAttribute("d", "M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1");
+      s.append(r, p);
+    }
+    return s;
+  }
   async function copyText(text, btn) {
-    let label = "Copied";
-    try { await navigator.clipboard.writeText(text); } catch (_) { label = "Copy not available"; }
-    btn.textContent = label; setTimeout(() => { btn.textContent = "Copy"; }, 1600);
+    let ok = true;
+    try { await navigator.clipboard.writeText(text); } catch (_) { ok = false; }
+    if (ok) {
+      btn.classList.add("copied");
+      btn.setAttribute("aria-label", "Copied");
+      btn.setAttribute("title", "Copied");
+      btn.replaceChildren(copyIcon(true));
+    } else {
+      btn.setAttribute("aria-label", "Copy not available");
+      btn.setAttribute("title", "Copy not available");
+    }
+    setTimeout(() => {
+      btn.classList.remove("copied");
+      btn.setAttribute("aria-label", "Copy this answer");
+      btn.setAttribute("title", "Copy response");
+      btn.replaceChildren(copyIcon(false));
+    }, 1600);
   }
   function botMessage(data) {
     const body = el("div", { class: "body" }); renderText(body, data.answer);
     const m = el("div", { class: "msg bot" }, body);
-    const copy = el("button", { type: "button", text: "Copy", "aria-label": "Copy this answer" }); copy.onclick = () => copyText(data.answer, copy);
-    const meta = el("div", { class: "meta" }, el("span", { text: `${ENGINE_LABEL[data.engine] || data.engine} · ${(data.elapsed_ms / 1000).toFixed(1)}s` }), copy);
+    const copy = el("button", { type: "button", class: "copy-btn", "aria-label": "Copy this answer", title: "Copy response" }, copyIcon(false));
+    copy.onclick = () => copyText(data.answer, copy);
+    const meta = el("div", { class: "meta" });
     if (data.note) meta.append(el("div", { class: "warn", text: data.note }));
+    meta.append(copy);
     m.append(meta);
-    if (data.tools && data.tools.length) {
-      const d = el("details", { class: "tools" }, el("summary", { text: `${data.tools.length} tool call${data.tools.length > 1 ? "s" : ""}` }));
-      data.tools.forEach((t) => d.append(el("code", { text: `${t.tool}(${Object.keys(t.args || {}).length ? JSON.stringify(t.args) : ""}) → ${t.ok ? "ok" : "failed: " + t.error}${t.cached ? " (cached)" : ""}` })));
-      m.append(d);
-    }
     return m;
   }
   function errorMessage(text, retry) {

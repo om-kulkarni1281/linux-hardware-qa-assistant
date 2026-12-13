@@ -154,10 +154,13 @@ h1 em{font-family:var(--serif);font-style:italic;font-weight:400;color:var(--rus
 .msg .body p+p{margin-top:.55em}
 .msg.err .body{background:transparent;border-color:var(--bad);color:var(--bad)}
 .msg.sys{align-self:center;color:var(--mute);font-size:.82rem;text-align:center}
-.meta{margin-top:6px;font-size:.76rem;color:var(--mute);display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.meta{margin-top:4px;font-size:.76rem;color:var(--mute);display:flex;gap:8px;align-items:center;justify-content:flex-end;flex-wrap:wrap}
 .meta .warn{color:var(--warn);flex-basis:100%}
-.meta button{background:none;border:0;color:var(--mute);padding:0;font-size:.76rem;text-decoration:underline;text-underline-offset:2px}
+.meta button{background:none;border:0;color:var(--mute);padding:0;font-size:.76rem}
 .meta button:hover{color:var(--rust)}
+.meta .copy-btn{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:6px;margin-left:auto;text-decoration:none}
+.meta .copy-btn svg{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.meta .copy-btn.copied{color:var(--ok)}
 details.tools{margin-top:5px;font-size:.77rem;color:var(--mute)}
 details.tools summary{cursor:pointer}
 details.tools code{display:block;font-family:var(--mono);margin-top:3px;overflow-wrap:anywhere}
