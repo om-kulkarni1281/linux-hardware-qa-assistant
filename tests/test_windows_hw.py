@@ -53,6 +53,14 @@ SAMPLE_WIN = {
     "win_storage": [
         {"FriendlyName": "EVMM2/512GB", "MediaType": "SSD", "BusType": "NVMe", "Size": 512110190592, "DeviceId": "0"}
     ],
+    "win_partitions": [
+        {"DiskNumber": 0, "PartitionNumber": 3, "DriveLetter": "C", "Size": 159935102976},
+        {"DiskNumber": 0, "PartitionNumber": 5, "DriveLetter": "D", "Size": 175111143424},
+    ],
+    "win_volumes": [
+        {"DriveLetter": "C", "FileSystem": "NTFS", "FileSystemLabel": "", "Size": 159935098880, "SizeRemaining": 9663676416},
+        {"DriveLetter": "D", "FileSystem": "NTFS", "FileSystemLabel": "Data", "Size": 175111139328, "SizeRemaining": 130616840192},
+    ],
     "win_gpu": [{"Name": "Intel(R) UHD Graphics 620", "AdapterCompatibility": "Intel Corporation"}],
     "win_network": [
         {"Name": "Intel(R) Dual Band Wireless-AC 8265", "Manufacturer": "Intel Corporation", "PNPDeviceID": "PCI\\VEN_8086"},
@@ -89,8 +97,12 @@ def test_windows_tools_canonical_schema_and_offline_answers():
 
     st = execute_tool(r, "get_storage_info")
     assert st["ok"] and st["data"]["disks"][0]["kind"] == "NVMe SSD"
+    parts = st["data"]["disks"][0]["partitions"]
+    assert len(parts) == 2 and parts[0]["name"] == "C:" and parts[0]["free_human"] == "9 GB"
     st_filtered = execute_tool(r, "get_storage_info", {"device": "disk0"})
     assert st_filtered["ok"] and st_filtered["data"]["count"] == 1
+    st_drive = execute_tool(r, "get_storage_info", {"device": "C:"})
+    assert st_drive["ok"] and st_drive["data"]["disks"][0]["partitions"][0]["name"] == "C:"
 
     gpu = execute_tool(r, "get_gpu_info")
     assert gpu["ok"] and gpu["data"]["gpus"][0]["device"] == "Intel(R) UHD Graphics 620"
@@ -109,7 +121,21 @@ def test_windows_tools_canonical_schema_and_offline_answers():
     ag = Agent(r, OfflineBackend(capability_summary(r)))
     assert "32 GB" in ag.ask("Can I add more RAM?").text
     assert "NVMe" in ag.ask("Is my SSD NVMe?").text
+    assert "9 GB free" in ag.ask("How much free space is left on my C: drive?").text
+    assert "121.6 GB free" in ag.ask("How much free space is left on my drives?").text
     assert "HP EliteBook 840 G5" in ag.ask("What is my laptop model?").text
+
+
+def test_windows_storage_logical_disk_fallback():
+    data = {
+        "win_storage": [{"FriendlyName": "TestDisk", "MediaType": "SSD", "BusType": "SATA", "Size": 256000000000, "DeviceId": "0"}],
+        "win_logical_disks": [{"DeviceID": "C:", "FileSystem": "NTFS", "VolumeName": "OS", "Size": 107374182400, "FreeSpace": 10737418240}],
+    }
+    r = FakeWinRunner(data)
+    st = execute_tool(r, "get_storage_info")
+    assert st["ok"]
+    p = st["data"]["disks"][0]["partitions"][0]
+    assert p["name"] == "C:" and p["free_human"] == "10 GB" and p["size_human"] == "100 GB"
 
 
 def test_environment_info_detects_docker_and_wsl(monkeypatch):

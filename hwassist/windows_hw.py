@@ -207,6 +207,85 @@ def _win_disk_kind(media: str, bus: str) -> str:
     return media or bus or "disk"
 
 
+def _partition_entry(name: str, total: int, free: Optional[int], fstype: Optional[str], mountpoint: Optional[str], label: Optional[str] = None) -> Dict[str, Any]:
+    used = max(total - free, 0) if (total and free is not None) else None
+    pct = round(used / total * 100) if (total and used is not None) else None
+    return {
+        "name": name,
+        "size_bytes": total,
+        "size_human": P.human_bytes(total),
+        "free_bytes": free,
+        "free_human": P.human_bytes(free) if free is not None else None,
+        "used_bytes": used,
+        "used_human": P.human_bytes(used) if used is not None else None,
+        "used_percent": pct,
+        "fstype": fstype,
+        "mountpoint": mountpoint,
+        "label": label or None,
+    }
+
+
+def _collect_partitions(runner) -> tuple[Dict[str, List[Dict[str, Any]]], List[Dict[str, Any]]]:
+    """Return (partitions_by_disk_name, unmapped_partitions)."""
+    by_disk: Dict[str, List[Dict[str, Any]]] = {}
+    unmapped: List[Dict[str, Any]] = []
+    try:
+        parts = _query_list(runner, "win_partitions")
+        vols = _query_list(runner, "win_volumes")
+        vol_map = {
+            str(v.get("DriveLetter") or "").strip().upper(): v
+            for v in vols
+            if v.get("DriveLetter")
+        }
+        for p in parts:
+            letter = str(p.get("DriveLetter") or "").strip().upper()
+            if not letter:
+                continue
+            v = vol_map.get(letter, {})
+            total = int(v.get("Size") or p.get("Size") or 0)
+            free_raw = v.get("SizeRemaining")
+            free = int(free_raw) if free_raw is not None else None
+            entry = _partition_entry(
+                name=f"{letter}:",
+                total=total,
+                free=free,
+                fstype=(v.get("FileSystem") or "").strip() or None,
+                mountpoint=f"{letter}:\\",
+                label=(v.get("FileSystemLabel") or "").strip() or None,
+            )
+            disk_num = p.get("DiskNumber")
+            if disk_num is not None:
+                by_disk.setdefault(f"disk{disk_num}", []).append(entry)
+            else:
+                unmapped.append(entry)
+        if by_disk or unmapped:
+            for plist in by_disk.values():
+                plist.sort(key=lambda x: x["name"])
+            return by_disk, unmapped
+    except (ToolUnavailable, ExecutionFailed, ValueError):
+        pass
+
+    try:
+        for ld in _query_list(runner, "win_logical_disks"):
+            dev = str(ld.get("DeviceID") or "").strip().upper()
+            if not dev:
+                continue
+            total = int(ld.get("Size") or 0)
+            free_raw = ld.get("FreeSpace")
+            free = int(free_raw) if free_raw is not None else None
+            unmapped.append(_partition_entry(
+                name=dev,
+                total=total,
+                free=free,
+                fstype=(ld.get("FileSystem") or "").strip() or None,
+                mountpoint=f"{dev}\\",
+                label=(ld.get("VolumeName") or "").strip() or None,
+            ))
+    except (ToolUnavailable, ExecutionFailed, ValueError):
+        pass
+    return by_disk, unmapped
+
+
 def storage_info(runner, args: Dict[str, Any]) -> Dict[str, Any]:
     rows = []
     try:
@@ -215,6 +294,7 @@ def storage_info(runner, args: Dict[str, Any]) -> Dict[str, Any]:
         rows = []
     if not rows:
         rows = _query_list(runner, "win_storage_fallback")
+    by_disk, unmapped = _collect_partitions(runner)
     disks = []
     for i, r in enumerate(rows):
         size = int(r.get("Size") or 0)
@@ -232,13 +312,26 @@ def storage_info(runner, args: Dict[str, Any]) -> Dict[str, Any]:
             "size_human": P.human_bytes(size),
             "kind": _win_disk_kind(media, bus),
             "transport": bus.lower() or None,
-            "partitions": [],
+            "partitions": by_disk.get(name, []),
         })
+    if unmapped and len(disks) == 1 and not disks[0]["partitions"]:
+        disks[0]["partitions"] = unmapped
+    elif unmapped:
+        for d in disks:
+            if not d["partitions"]:
+                d["partitions"] = unmapped
+                break
     dev = args.get("device")
     if dev:
-        disks = [d for d in disks if d["name"] == dev]
+        want = dev.strip().rstrip("\\").upper()
+        if len(want) == 1 and want.isalpha():
+            want = f"{want}:"
+        disks = [
+            d for d in disks
+            if d["name"].upper() == want or any(p["name"].upper() == want for p in d["partitions"])
+        ]
         if not disks:
-            raise ValueError(f"no disk named '{dev}'")
+            raise ValueError(f"no disk or drive named '{dev}'")
     return {"disks": disks, "count": len(disks)}
 
 

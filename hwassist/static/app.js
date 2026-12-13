@@ -148,8 +148,19 @@
         } else rows.push(["Slots / maximum", d.slot_and_capacity_data]);
         return rows;
       } },
-    { title: "Storage", tool: "get_storage_info", icon: "disk", ask: "What drives do I have, and is the SSD NVMe?",
-      rows: (d) => d.disks.map((x) => [x.name, `${x.model || "unknown"}, ${x.size_human}, ${x.kind}`]) },
+    { title: "Storage", tool: "get_storage_info", icon: "disk", ask: "What drives do I have, and how much free space is left?",
+      meter: (d) => {
+        const parts = d.disks.flatMap((x) => x.partitions || []);
+        const p = parts.find((x) => x.used_percent != null && (x.name === "C:" || x.mountpoint === "/")) || parts.find((x) => x.used_percent != null);
+        return p ? { pct: p.used_percent, label: `${p.name} · ${p.used_percent}% full · ${p.free_human} free of ${p.size_human}` } : null;
+      },
+      rows: (d) => {
+        const r = d.disks.map((x) => [x.name, `${x.model || "unknown"}, ${x.size_human}, ${x.kind}`]);
+        d.disks.flatMap((x) => x.partitions || []).forEach((p) => {
+          if (p.free_human) r.push([`${p.name}${p.fstype ? ` (${p.fstype})` : ""}`, `${p.free_human} free of ${p.size_human}`]);
+        });
+        return r;
+      } },
     { title: "Graphics", tool: "get_gpu_info", icon: "gpu", ask: "What graphics hardware do I have?",
       rows: (d) => { const r = d.gpus.map((g) => ["GPU", `${g.vendor} ${g.device}`]); if (Array.isArray(d.nvidia)) d.nvidia.forEach((n) => r.push(["NVIDIA", `${n.name}, ${n.vram}`])); return r.length ? r : [["GPU", "none reported"]]; } },
     { title: "Network", tool: "get_network_hardware", icon: "network", ask: "What Wi-Fi and Ethernet hardware do I have?",

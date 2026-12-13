@@ -188,7 +188,7 @@ class GeminiBackend:
 # ---------------------------------------------------------------- Offline
 _TOPICS = [
     ("get_memory_info", r"\b(ram|memory|dimm|slots?|sodimm|ddr\d?)\b"),
-    ("get_storage_info", r"\b(ssd|nvme|hdd|disks?|drives?|storage|sata|partitions?)\b"),
+    ("get_storage_info", r"\b(ssd|nvme|hdd|disks?|drives?|storage|sata|partitions?|volumes?|space)\b|\b[a-z]:|\b[a-z]\s+drive\b"),
     ("get_cpu_info", r"\b(cpu|processor|cores?|threads?|clock)\b"),
     ("get_gpu_info", r"\b(gpu|graphics?|video card|nvidia|vram|vga)\b"),
     ("get_battery_info", r"\b(battery|batt)\b"),
@@ -252,7 +252,27 @@ def _r_storage(d, q=""):
     disks = d["disks"]
     if not disks:
         return "No physical disks were found."
+    parts = [p for x in disks for p in (x.get("partitions") or [])]
+    drv = re.search(r"\b([a-z]):|\b([a-z])\s+drive\b", q)
+    if drv:
+        letter = (drv.group(1) or drv.group(2)).upper() + ":"
+        matched = [p for p in parts if (p.get("name") or "").upper() == letter]
+        if matched:
+            p = matched[0]
+            if p.get("free_human"):
+                return f"Drive {p['name']} ({p.get('fstype') or 'volume'}) has {p['free_human']} free out of {p['size_human']} ({p['used_human']} used, {p['used_percent']}% full)."
+            return f"Drive {p['name']} is {p['size_human']} ({p.get('fstype') or 'unknown filesystem'}); free space was not reported."
+    if re.search(r"\b(free|available|left|remaining|space|usage|full|partition|volume)\b", q) and parts:
+        p_str = "; ".join(
+            f"{p['name']} ({p['free_human']} free of {p['size_human']})" if p.get("free_human")
+            else f"{p['name']} ({p['size_human']}, mount {p.get('mountpoint') or 'unmounted'})"
+            for p in parts
+        )
+        return f"Partitions: {p_str}."
     lines = " ".join(f"{x['name']}: {x['model'] or 'unknown model'}, {x['size_human']}, {x['kind']}." for x in disks)
+    part_with_free = [p for p in parts if p.get("free_human")]
+    if part_with_free:
+        lines += " Partitions: " + "; ".join(f"{p['name']} {p['free_human']} free of {p['size_human']}" for p in part_with_free) + "."
     if "nvme" in q:
         n = [x for x in disks if "NVMe" in x["kind"]]
         lead = (f"Yes, {', '.join(x['name'] for x in n)} {'is' if len(n) == 1 else 'are'} NVMe. Here's what I see: " if n else "No, none of the disks I can see is NVMe. Here's what I see: ")

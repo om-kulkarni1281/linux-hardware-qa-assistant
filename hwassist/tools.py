@@ -4,7 +4,9 @@ upgrade headroom), so the model never has to guess or do arithmetic.
 """
 from __future__ import annotations
 
+import os
 import re
+import shutil
 import time
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List
@@ -147,6 +149,20 @@ def storage_info(runner, args):
         disks = [d for d in disks if d["name"] == dev]
         if not disks:
             raise ToolError(f"no disk named '{dev}'")
+    if getattr(runner, "name", None) == "live":
+        for d in disks:
+            for p in d.get("partitions", []):
+                mp = p.get("mountpoint")
+                if mp and os.path.isdir(mp):
+                    try:
+                        du = shutil.disk_usage(mp)
+                        p["free_bytes"] = du.free
+                        p["free_human"] = P.human_bytes(du.free)
+                        p["used_bytes"] = du.used
+                        p["used_human"] = P.human_bytes(du.used)
+                        p["used_percent"] = round(du.used / du.total * 100) if du.total else 0
+                    except OSError:
+                        pass
     return {"disks": disks, "count": len(disks)}
 
 
@@ -252,9 +268,9 @@ TOOLS: List[Tool] = [
          "RAM: total/used/available, plus (if permitted) physical slots, free slots, installed module types/speeds, board maximum capacity and a precomputed upgrade analysis. Use for any RAM question or upgrade question.",
          _NONE, memory_info, 20),
     Tool("get_storage_info",
-         "Disks: model, size, type (NVMe SSD / SATA SSD / HDD / eMMC / USB external) and partitions. Optionally filter to one disk name like 'nvme0n1' or 'disk0'.",
-         {"properties": {"device": {"type": "string", "description": "Optional disk name, e.g. nvme0n1, sda, or disk0", "pattern": r"[A-Za-z0-9_-]{1,32}"}}},
-         storage_info, 300),
+         "Disks and drive partitions: model, total size, type (NVMe SSD / SATA SSD / HDD / eMMC / USB external), mountpoints/drive letters (e.g. C:, D:, /), filesystem, and available free space. Optionally filter to one disk or drive like 'nvme0n1', 'disk0', or 'C:'.",
+         {"properties": {"device": {"type": "string", "description": "Optional disk or drive name, e.g. nvme0n1, disk0, or C:", "pattern": r"[A-Za-z0-9_:-]{1,32}"}}},
+         storage_info, 30),
     Tool("get_gpu_info", "Graphics adapters (integrated and discrete) and NVIDIA VRAM/driver if available.", _NONE, gpu_info, 3600),
     Tool("get_network_hardware", "Wi-Fi and Ethernet adapters (hardware models).", _NONE, network_info, 3600),
     Tool("get_system_info", "Laptop vendor/model, BIOS version/date, OS and kernel version.", _NONE, system_info, 3600),
