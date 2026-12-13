@@ -173,9 +173,16 @@
         return p ? { pct: p.used_percent, label: `${p.name} · ${p.used_percent}% full · ${p.free_human} free of ${p.size_human}` } : null;
       },
       rows: (d) => {
-        const r = d.disks.map((x) => [x.name, `${x.model || "unknown"}, ${x.size_human}, ${x.kind}`]);
+        const r = [];
+        d.disks.forEach((x) => {
+          const bits = [x.model || "unknown", x.size_human, x.kind, x.health_status].filter(Boolean);
+          r.push([x.name, bits.join(", ")]);
+        });
         d.disks.flatMap((x) => x.partitions || []).forEach((p) => {
-          if (p.free_human) r.push([`${p.name}${p.fstype ? ` (${p.fstype})` : ""}`, `${p.free_human} free of ${p.size_human}`]);
+          if (p.free_human) {
+            r.push([`${p.name}${p.fstype ? ` (${p.fstype})` : ""}`, `${p.free_human} free of ${p.size_human} (${p.used_percent}% used)`]);
+            if (p.low_space) r.push([`${p.name} warning`, `Low storage (${p.free_human} remaining)`, true]);
+          }
         });
         return r;
       } },

@@ -294,3 +294,24 @@ def test_linux_memory_free_cached_committed():
     mem = execute_tool(fx, "get_memory_info")["data"]
     assert mem["usage"]["free_human"] and mem["usage"]["cached_human"]
     assert mem["physical"]["installed_human"] == "16 GB"
+
+
+def test_windows_storage_most_free_low_space_and_missing_drive():
+    data = {
+        **SAMPLE_WIN,
+        "win_storage": [
+            {"FriendlyName": "EVMM2/512GB", "Manufacturer": "EVM", "HealthStatus": "Healthy", "MediaType": "SSD", "BusType": "NVMe", "Size": 512110190592, "DeviceId": "0"}
+        ],
+    }
+    r = FakeWinRunner(data)
+    st = execute_tool(r, "get_storage_info")["data"]
+    assert st["disks"][0]["health_status"] == "Healthy"
+    assert st["disks"][0]["manufacturer"] == "EVM"
+    assert st["disks"][0]["partitions"][0]["low_space"] is True  # C: 9 GB free of 149 GB -> 94% full
+
+    missing = execute_tool(r, "get_storage_info", {"device": "Z:"})
+    assert not missing["ok"]
+
+    ag = Agent(r, OfflineBackend())
+    assert "D:" in ag.ask("Which drive has the most free space?").text
+    assert "C:" in ag.ask("Which partitions are nearly full?").text

@@ -383,6 +383,7 @@ def _win_disk_kind(media: str, bus: str) -> str:
 def _partition_entry(name: str, total: int, free: Optional[int], fstype: Optional[str], mountpoint: Optional[str], label: Optional[str] = None) -> Dict[str, Any]:
     used = max(total - free, 0) if (total and free is not None) else None
     pct = round(used / total * 100) if (total and used is not None) else None
+    low = bool((pct is not None and pct >= 90) or (free is not None and free < 10 * 1024**3 and pct is not None and pct >= 85))
     return {
         "name": name,
         "size_bytes": total,
@@ -392,6 +393,7 @@ def _partition_entry(name: str, total: int, free: Optional[int], fstype: Optiona
         "used_bytes": used,
         "used_human": P.human_bytes(used) if used is not None else None,
         "used_percent": pct,
+        "low_space": low,
         "fstype": fstype,
         "mountpoint": mountpoint,
         "label": label or None,
@@ -481,10 +483,13 @@ def storage_info(runner, args: Dict[str, Any]) -> Dict[str, Any]:
         disks.append({
             "name": name,
             "model": model,
+            "manufacturer": (r.get("Manufacturer") or "").strip() or None,
             "size_bytes": size,
             "size_human": P.human_bytes(size),
             "kind": _win_disk_kind(media, bus),
             "transport": bus.lower() or None,
+            "health_status": (r.get("HealthStatus") or "").strip() or None,
+            "temperature_c": None,
             "partitions": by_disk.get(name, []),
         })
     if unmapped and len(disks) == 1 and not disks[0]["partitions"]:

@@ -224,7 +224,9 @@ def storage_info(runner, args):
                         p["free_human"] = P.human_bytes(du.free)
                         p["used_bytes"] = du.used
                         p["used_human"] = P.human_bytes(du.used)
-                        p["used_percent"] = round(du.used / du.total * 100) if du.total else 0
+                        pct = round(du.used / du.total * 100) if du.total else 0
+                        p["used_percent"] = pct
+                        p["low_space"] = bool(pct >= 90 or (du.free < 10 * 1024**3 and pct >= 85))
                     except OSError:
                         pass
     return {"disks": disks, "count": len(disks)}
@@ -347,7 +349,7 @@ TOOLS: List[Tool] = [
          "RAM: total/used/available/free, cached/committed memory, plus (if permitted) physical slots, free slots, installed module capacities/types/speeds, board maximum capacity and upgrade analysis. Use for any RAM or upgrade question.",
          _NONE, memory_info, 20),
     Tool("get_storage_info",
-         "Disks and drive partitions: model, total size, type (NVMe SSD / SATA SSD / HDD / eMMC / USB external), mountpoints/drive letters (e.g. C:, D:, /), filesystem, and available free space. Optionally filter to one disk or drive like 'nvme0n1', 'disk0', or 'C:'.",
+         "Disks and drive partitions: model, manufacturer, interface, SMART health (if exposed), total size, type (NVMe SSD / SATA SSD / HDD / eMMC / USB external), mountpoints/drive letters (e.g. C:, D:, /), filesystem, used/free space, usage %, and low-space warnings. Optionally filter to one disk or drive like 'nvme0n1', 'disk0', or 'C:'.",
          {"properties": {"device": {"type": "string", "description": "Optional disk or drive name, e.g. nvme0n1, disk0, or C:", "pattern": r"[A-Za-z0-9_:-]{1,32}"}}},
          storage_info, 30),
     Tool("get_gpu_info", "Graphics adapters (integrated and discrete) and NVIDIA VRAM/driver if available.", _NONE, gpu_info, 3600),

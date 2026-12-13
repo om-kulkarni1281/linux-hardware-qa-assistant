@@ -207,7 +207,7 @@ ALLOWED_WIN_QUERIES: Dict[str, str] = {
     "win_cpu": "Get-CimInstance Win32_Processor | Select-Object Name,Manufacturer,NumberOfCores,NumberOfLogicalProcessors,MaxClockSpeed,L2CacheSize,L3CacheSize,AddressWidth,VirtualizationFirmwareEnabled | ConvertTo-Json -Compress",
     "win_mem_dimm": "Get-CimInstance Win32_PhysicalMemory | Select-Object DeviceLocator,Capacity,ConfiguredClockSpeed,SMBIOSMemoryType,Manufacturer | ConvertTo-Json -Compress",
     "win_mem_arr": "Get-CimInstance Win32_PhysicalMemoryArray | Select-Object MaxCapacity,MaxCapacityEx,MemoryDevices | ConvertTo-Json -Compress",
-    "win_storage": "Get-PhysicalDisk | Select-Object FriendlyName,MediaType,BusType,Size,DeviceId | ConvertTo-Json -Compress",
+    "win_storage": "Get-PhysicalDisk | Select-Object FriendlyName,Manufacturer,HealthStatus,MediaType,BusType,Size,DeviceId | ConvertTo-Json -Compress",
     "win_storage_fallback": "Get-CimInstance Win32_DiskDrive | Select-Object Model,InterfaceType,MediaType,Size,Index | ConvertTo-Json -Compress",
     "win_partitions": "Get-Partition | Where-Object { $_.DriveLetter } | Select-Object DiskNumber,PartitionNumber,DriveLetter,Size | ConvertTo-Json -Compress",
     "win_volumes": "Get-Volume | Where-Object { $_.DriveLetter } | Select-Object DriveLetter,FileSystem,FileSystemLabel,Size,SizeRemaining | ConvertTo-Json -Compress",
@@ -231,7 +231,7 @@ _WIN_BATCH_SCRIPT = (
     "win_cpu=@(Get-CimInstance Win32_Processor|Select-Object Name,Manufacturer,NumberOfCores,NumberOfLogicalProcessors,MaxClockSpeed,L2CacheSize,L3CacheSize,AddressWidth,VirtualizationFirmwareEnabled);"
     "win_mem_dimm=@(Get-CimInstance Win32_PhysicalMemory|Select-Object DeviceLocator,Capacity,ConfiguredClockSpeed,SMBIOSMemoryType,Manufacturer);"
     "win_mem_arr=@(Get-CimInstance Win32_PhysicalMemoryArray|Select-Object MaxCapacity,MaxCapacityEx,MemoryDevices);"
-    "win_storage=@(Get-PhysicalDisk|Select-Object FriendlyName,MediaType,BusType,Size,DeviceId);"
+    "win_storage=@(Get-PhysicalDisk|Select-Object FriendlyName,Manufacturer,HealthStatus,MediaType,BusType,Size,DeviceId);"
     "win_partitions=@(Get-Partition|Where-Object{$_.DriveLetter}|Select-Object DiskNumber,PartitionNumber,DriveLetter,Size);"
     "win_volumes=@(Get-Volume|Where-Object{$_.DriveLetter}|Select-Object DriveLetter,FileSystem,FileSystemLabel,Size,SizeRemaining);"
     "win_gpu=@(Get-CimInstance Win32_VideoController|Select-Object Name,AdapterCompatibility,DriverVersion);"

@@ -188,7 +188,7 @@ class GeminiBackend:
 # ---------------------------------------------------------------- Offline
 _TOPICS = [
     ("get_memory_info", r"\b(ram|memory|dimm|slots?|sodimm|ddr\d?|lpddr\d?|cached|committed)\b"),
-    ("get_storage_info", r"\b(ssd|nvme|hdd|disks?|drives?|storage|sata|partitions?|volumes?|space)\b|\b[a-z]:|\b[a-z]\s+drive\b"),
+    ("get_storage_info", r"\b(ssd|nvme|hdd|disks?|drives?|storage|sata|partitions?|volumes?|space|nearly full|low space|most free|smart)\b|\b[a-z]:|\b[a-z]\s+drive\b"),
     ("get_cpu_info", r"\b(cpu|processor|cores?|threads?|clock|frequency|usage|temp|temperature)\b"),
     ("get_gpu_info", r"\b(gpu|graphics?|video card|nvidia|vram|vga)\b"),
     ("get_battery_info", r"\b(battery|batt)\b"),
@@ -277,6 +277,22 @@ def _r_storage(d, q=""):
             if p.get("free_human"):
                 return f"Drive {p['name']} ({p.get('fstype') or 'volume'}) has {p['free_human']} free out of {p['size_human']} ({p['used_human']} used, {p['used_percent']}% full)."
             return f"Drive {p['name']} is {p['size_human']} ({p.get('fstype') or 'unknown filesystem'}); free space was not reported."
+    if re.search(r"\b(most free|largest free|most space)\b", q):
+        with_free = [p for p in parts if p.get("free_bytes") is not None]
+        if with_free:
+            best = max(with_free, key=lambda p: p["free_bytes"])
+            return f"Drive {best['name']} has the most free space: {best['free_human']} free out of {best['size_human']} ({best['used_percent']}% full)."
+        return "Free space per partition was not reported, so I can't compare drives."
+    if re.search(r"\b(nearly full|low space|almost full|running out)\b", q):
+        low = [p for p in parts if p.get("low_space") or (p.get("used_percent") is not None and p["used_percent"] >= 85)]
+        if low:
+            return "Low-space partitions: " + "; ".join(f"{p['name']} ({p['used_percent']}% full, {p['free_human']} free of {p['size_human']})" for p in low) + "."
+        if any(p.get("used_percent") is not None for p in parts):
+            return "No partitions are currently critically low on space."
+        return "Partition usage percentages were not reported."
+    if re.search(r"\b(smart|health)\b", q) and not re.search(r"\b(battery|batt)\b", q):
+        h = [f"{x['name']} ({x['health_status']})" for x in disks if x.get("health_status")]
+        return ("Disk health: " + "; ".join(h) + ".") if h else "SMART disk health status is not exposed by this system."
     if re.search(r"\b(free|available|left|remaining|space|usage|full|partition|volume)\b", q) and parts:
         p_str = "; ".join(
             f"{p['name']} ({p['free_human']} free of {p['size_human']})" if p.get("free_human")
