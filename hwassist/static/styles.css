@@ -160,15 +160,14 @@ details.tools code{display:block;font-family:var(--mono);margin-top:3px;overflow
 .dots i:nth-child(2){animation-delay:.18s}.dots i:nth-child(3){animation-delay:.36s}
 @keyframes blink{0%,80%,100%{opacity:.25}40%{opacity:1}}
 
-#form{padding:12px 24px 0}
+#form{padding:12px 24px 16px}
 .composer{display:flex;gap:8px;align-items:flex-end;background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:6px 6px 6px 18px;box-shadow:0 1px 0 rgba(17,28,46,.03)}
 .composer:focus-within{border-color:var(--accent);box-shadow:0 0 0 4px var(--soft)}
 #q{flex:1;min-width:0;resize:none;border:0;background:transparent;padding:9px 0;max-height:140px;line-height:1.4;outline:none}
 #send{width:42px;height:42px;flex:none;border:0;border-radius:13px;background:var(--accent);color:var(--accent-ink);display:grid;place-items:center;transition:background .15s}
 #send:hover:not(:disabled){background:var(--accent-hover)}
 #send svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
-.hint{display:flex;justify-content:space-between;gap:8px;padding:6px 4px 0}
-.foot{padding:4px 28px 16px}
+#count{align-self:center;padding-right:2px}
 #count.over{color:var(--warn)}
 
 /* ---------- responsive ---------- */
@@ -183,10 +182,9 @@ details.tools code{display:block;font-family:var(--mono);margin-top:3px;overflow
   body[data-tab=chat] #hw{display:none}
   body[data-tab=hw] #chat{display:none}
   :root{--panel-h:clamp(520px,78dvh,760px)}
-  .convo-head{padding:18px 18px;gap:12px} .status{padding:11px 18px} #log{padding:16px 16px 6px} #form{padding:10px 14px 0} .foot{padding:4px 18px 14px}
+  .convo-head{padding:18px 18px;gap:12px} .status{padding:11px 18px} #log{padding:16px 16px 6px} #form{padding:10px 14px 14px}
   .convo-head h2{font-size:1.4rem}
   .msg{max-width:95%}
-  .hint span:first-child{display:none}
 }
 @media (max-width:520px){
   .bar{height:68px} .wordmark{font-size:1.35rem} .site-nav a{display:none}

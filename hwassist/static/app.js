@@ -243,8 +243,6 @@
       : (s.hosted ? "Hosted demo" : "Sample data");
     $("subtitle").textContent = `Ready · ${kind}: ${src ? src.label : ""} · ${eng === "gemini" ? `Gemini (${s.model})` : "offline engine"}`;
     $("subtitle").dataset.state = "ok"; updateDemoLink();
-    $("privacy").textContent = state.engine === "offline" ? "Offline only: nothing leaves this machine. Read-only: the assistant can look at your hardware, never change it."
-      : `${s.privacy} Read-only: it can look at your hardware, never change it.`;
   }
   /* one link flips between the sample laptop and real readings; hidden when there is nothing to flip to */
   function updateDemoLink() {

@@ -95,14 +95,13 @@
 
         <form id="form" autocomplete="off">
           <div class="composer">
-            <textarea id="q" rows="1" maxlength="500" placeholder="Ask about CPU, RAM, storage, GPU, battery…" aria-label="Your question" aria-describedby="hint"></textarea>
+            <textarea id="q" rows="1" maxlength="500" placeholder="Ask about CPU, RAM, storage, GPU, battery…" aria-label="Your question"></textarea>
+            <span id="count" class="small muted" aria-hidden="true"></span>
             <button id="send" type="submit" aria-label="Send question">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h13M13 6l6 6-6 6"/></svg>
             </button>
           </div>
-          <p id="hint" class="hint small muted"><span>Enter to send · Shift+Enter for a new line · ↑ recalls your last question</span><span id="count" aria-hidden="true"></span></p>
         </form>
-        <p class="foot small muted"><span id="privacy">Read-only: the assistant can look at your hardware, never change it.</span></p>
       </section>
     </div>
   </main>

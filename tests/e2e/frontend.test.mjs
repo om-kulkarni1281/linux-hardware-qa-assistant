@@ -210,11 +210,11 @@ await test("Copy button copies the answer text", async () => {
   assert.match(copied, /i5-1235U/); assert.equal(b.textContent, "Copied");
 });
 
-await test("privacy text follows the engine selector", async () => {
+await test("subtitle follows the engine selector", async () => {
   const w = await open(); await ready(w);
-  assert.match($(w, "privacy").textContent, /stays on this machine/);
+  assert.match($(w, "subtitle").textContent, /offline engine|Gemini/);
   $(w, "engine").value = "offline"; $(w, "engine").dispatchEvent(new w.Event("change")); await sleep(30);
-  assert.match($(w, "privacy").textContent, /Offline only/);
+  assert.match($(w, "subtitle").textContent, /offline engine/);
 });
 
 await test("browser going offline shows a banner; coming back clears it", async () => {
