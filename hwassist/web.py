@@ -42,7 +42,8 @@ from .tools import TOOLS
 
 log = logging.getLogger("hwassist.web")
 STATIC = Path(__file__).parent / "static"
-HOSTED = os.environ.get("HWA_HOSTED") == "1"
+IN_RENDER = os.environ.get("RENDER") == "true" or bool(os.environ.get("RENDER_SERVICE_ID"))
+HOSTED = os.environ.get("HWA_HOSTED") == "1" or IN_RENDER
 IS_LINUX = sys.platform.startswith("linux")
 IS_WINDOWS = sys.platform == "win32"
 IS_SUPPORTED_LIVE = IS_LINUX or IS_WINDOWS
@@ -72,15 +73,36 @@ def _environment_info() -> dict:
     in_docker = Path("/.dockerenv").exists()
     rel = platform.release().lower() if IS_LINUX else ""
     in_wsl = IS_LINUX and ("microsoft" in rel or "wsl" in rel)
-    if in_docker and in_wsl:
+    if HOSTED:
+        env_name = "hosted"
+        note = None
+    elif in_docker and in_wsl:
+        env_name = "docker_wsl"
         note = ("Running inside Docker Desktop (WSL2 Linux VM): live mode sees virtualized "
                 "VM hardware (Virtual Disk, Basic Render Driver, VM-capped RAM) rather than "
                 "native physical laptop hardware. Run natively on Linux for full bare-metal detection.")
     elif in_docker:
+        env_name = "docker"
         note = "Running inside a Docker container: live mode inspects the Linux container environment."
-    else:
+    elif in_wsl:
+        env_name = "wsl"
+        note = "Running inside WSL2: storage and GPU readings may reflect the WSL2 VM rather than Windows host hardware."
+    elif IS_WINDOWS:
+        env_name = "windows"
         note = None
-    return {"in_docker": in_docker, "in_wsl": in_wsl, "environment_note": note}
+    elif IS_LINUX:
+        env_name = "linux"
+        note = None
+    else:
+        env_name = sys.platform
+        note = None
+    return {
+        "environment": env_name,
+        "host_os": "windows" if IS_WINDOWS else ("linux" if IS_LINUX else sys.platform),
+        "in_docker": in_docker,
+        "in_wsl": in_wsl,
+        "environment_note": note,
+    }
 
 
 def make_runner(source: str):

@@ -139,14 +139,22 @@ def test_windows_storage_logical_disk_fallback():
 
 
 def test_environment_info_detects_docker_and_wsl(monkeypatch):
+    monkeypatch.setattr(web, "HOSTED", False)
     monkeypatch.setattr(web, "IS_LINUX", True)
+    monkeypatch.setattr(web, "IS_WINDOWS", False)
     monkeypatch.setattr(Path, "exists", lambda self: str(self) in ("/.dockerenv", "\\.dockerenv"))
     monkeypatch.setattr(web.platform, "release", lambda: "5.15.167.4-microsoft-standard-WSL2")
     info = web._environment_info()
+    assert info["environment"] == "docker_wsl"
     assert info["in_docker"] is True and info["in_wsl"] is True
     assert "WSL2" in info["environment_note"]
 
     monkeypatch.setattr(web.platform, "release", lambda: "6.8.0-generic")
     info2 = web._environment_info()
+    assert info2["environment"] == "docker"
     assert info2["in_docker"] is True and info2["in_wsl"] is False
     assert "Docker" in info2["environment_note"]
+
+    monkeypatch.setattr(web, "HOSTED", True)
+    info3 = web._environment_info()
+    assert info3["environment"] == "hosted" and info3["environment_note"] is None

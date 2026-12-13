@@ -152,7 +152,7 @@ CI (`.github/workflows/ci.yml`) runs all of this on every push, builds the Docke
 
 The hosted site cannot read a visitor's laptop, so hosted defaults to the **recorded sample laptop** and refuses `live` access. The same code reads real hardware when run on your own machine.
 
-- **Render**: New → Blueprint → pick the repo (`render.yaml`); optionally add `GEMINI_API_KEY`. Free instances sleep when idle, so the first request after a pause takes a few seconds.
+- **Render (Public Demo)**: New → Blueprint → pick the repo (`render.yaml`); optionally add `GEMINI_API_KEY` in the Render dashboard. Uses `HWA_HOSTED=1`, `HWA_DEFAULT_SOURCE=demo`, and `HWA_ALLOW_LIVE=0` so public visitors interact with clearly labelled **SAMPLE DATA** (never exposing the server's own host). Free instances sleep when idle, so the first request after a pause takes a few seconds.
 - **Docker**:
   - Hosted/public demo mode (safe defaults): `docker build -t hwassist . && docker run -p 8000:8000 --env-file .env hwassist` (`HWA_HOSTED=1`, `HWA_ALLOW_LIVE=0`).
   - Local container mode: `docker compose up --build` (sets `HWA_HOSTED=0`, `HWA_ALLOW_LIVE=1`, `HWA_DEFAULT_SOURCE=live`). Note: on **Windows with Docker Desktop**, containers run inside a WSL2 Linux VM, so `live` sees virtualized VM hardware (Virtual Disk, Basic Render Driver, VM-capped RAM, no physical Wi-Fi/DMI) rather than bare-metal laptop hardware. For full real hardware detection, run `python -m hwassist serve` natively on Linux.
