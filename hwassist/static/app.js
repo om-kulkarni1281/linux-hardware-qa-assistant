@@ -41,18 +41,18 @@
     } finally { clearTimeout(timer); }
   }
 
-  /* ---------- theme (auto / light / dark), remembered per browser ---------- */
-  const THEMES = ["auto", "light", "dark"];
+  /* ---------- theme (light / dark), remembered per browser ---------- */
+  const THEMES = ["light", "dark"];
   function applyTheme(mode) {
-    if (mode === "auto") document.documentElement.removeAttribute("data-theme"); else document.documentElement.dataset.theme = mode;
-    const b = $("theme"); b.replaceChildren(icon(mode)); const label = `Theme: ${mode === "auto" ? "automatic" : mode} (click to change)`;
+    document.documentElement.dataset.theme = mode;
+    const b = $("theme"); b.replaceChildren(icon(mode)); const label = `Theme: ${mode} (click to switch)`;
     b.setAttribute("aria-label", label); b.title = label; b.dataset.mode = mode;
   }
   function initTheme() {
-    let saved = "auto"; try { saved = localStorage.getItem("hwa-theme") || "auto"; } catch (_) { /* storage blocked */ }
-    applyTheme(THEMES.includes(saved) ? saved : "auto");
+    let saved = "light"; try { saved = localStorage.getItem("hwa-theme") || "light"; } catch (_) { /* storage blocked */ }
+    applyTheme(THEMES.includes(saved) ? saved : "light");
     $("theme").addEventListener("click", () => {
-      const next = THEMES[(THEMES.indexOf($("theme").dataset.mode) + 1) % THEMES.length]; applyTheme(next);
+      const next = $("theme").dataset.mode === "light" ? "dark" : "light"; applyTheme(next);
       try { localStorage.setItem("hwa-theme", next); } catch (_) { /* ignore */ }
     });
   }

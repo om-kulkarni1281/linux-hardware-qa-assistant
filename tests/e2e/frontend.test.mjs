@@ -177,15 +177,16 @@ await test("ArrowUp / ArrowDown walk through question history", async () => {
   assert.equal(q.value, "how much ram do I have");
 });
 
-await test("theme button cycles auto -> light -> dark and is remembered", async () => {
+await test("theme button switches light -> dark -> light and is remembered", async () => {
   const w = await open(); await ready(w);
-  assert.equal(w.document.documentElement.getAttribute("data-theme"), null);
-  $(w, "theme").click(); assert.equal(w.document.documentElement.dataset.theme, "light");
+  assert.equal(w.document.documentElement.dataset.theme, "light");
   $(w, "theme").click(); assert.equal(w.document.documentElement.dataset.theme, "dark");
   assert.equal(w.localStorage.getItem("hwa-theme"), "dark");
   assert.match($(w, "theme").getAttribute("aria-label"), /dark/);
-  const w2 = await open(); // fresh page, different jsdom storage: falls back to auto without errors
-  await ready(w2); assert.equal(w2.document.documentElement.getAttribute("data-theme"), null);
+  $(w, "theme").click(); assert.equal(w.document.documentElement.dataset.theme, "light");
+  assert.equal(w.localStorage.getItem("hwa-theme"), "light");
+  const w2 = await open(); // fresh page, different jsdom storage: falls back to light without errors
+  await ready(w2); assert.equal(w2.document.documentElement.dataset.theme, "light");
 });
 
 await test("usage meters reflect real numbers (memory 35%, battery 78%)", async () => {
