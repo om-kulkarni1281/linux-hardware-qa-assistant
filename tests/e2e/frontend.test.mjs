@@ -41,7 +41,6 @@ await test("page loads, status + controls populated, no error banner", async () 
   const w = await open(); await ready(w);
   assert.equal($(w, "banner").hidden, true);
   assert.ok($(w, "source").options.length >= 3 && $(w, "engine").options.length === 2);
-  assert.match($(w, "subtitle").textContent, /offline engine|Gemini/);
   assert.equal(w.document.querySelectorAll("#suggest button").length, 5);
 });
 
@@ -211,11 +210,11 @@ await test("Copy button copies the answer text", async () => {
   assert.match(copied, /i5-1235U/); assert.equal(b.textContent, "Copied");
 });
 
-await test("subtitle follows the engine selector", async () => {
+await test("engine selector switches to offline mode cleanly", async () => {
   const w = await open(); await ready(w);
-  assert.match($(w, "subtitle").textContent, /offline engine|Gemini/);
   $(w, "engine").value = "offline"; $(w, "engine").dispatchEvent(new w.Event("change")); await sleep(30);
-  assert.match($(w, "subtitle").textContent, /offline engine/);
+  const m = await say(w, "what cpu do I have");
+  assert.match(m.querySelector(".meta").textContent, /Offline engine/);
 });
 
 await test("browser going offline shows a banner; coming back clears it", async () => {

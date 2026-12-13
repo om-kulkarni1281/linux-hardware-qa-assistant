@@ -113,7 +113,7 @@
   function setBusy(b) {
     state.busy = b;
     for (const id of ["q", "send", "source", "engine", "new-chat", "use-demo"]) $(id).disabled = b;
-    const st = $("subtitle"); if (st.dataset.state !== "err") st.dataset.state = b ? "busy" : "ok";
+    const st = $("subtitle"); if (st && st.dataset.state !== "err") st.dataset.state = b ? "busy" : "ok";
     document.querySelectorAll("#suggest button, .ask").forEach((x) => (x.disabled = b));
   }
 
@@ -234,15 +234,9 @@
   }
 
   /* ---------- setup & controls ---------- */
-  function updateSubtitle(engineUsed) {
-    const s = state.status; if (!s) return;
-    const src = s.sources.find((x) => x.id === state.source);
-    const eng = engineUsed && engineUsed !== "safety filter" ? engineUsed : (state.engine === "offline" || !s.gemini_configured ? "offline" : "gemini");
-    const kind = state.source === "live"
-      ? (s.in_docker ? "Live (Docker VM)" : (s.in_wsl ? "Live (WSL)" : "Live host"))
-      : (s.hosted ? "Hosted demo" : "Sample data");
-    $("subtitle").textContent = `Ready · ${kind}: ${src ? src.label : ""} · ${eng === "gemini" ? `Gemini (${s.model})` : "offline engine"}`;
-    $("subtitle").dataset.state = "ok"; updateDemoLink();
+  function updateSubtitle() {
+    if (!state.status) return;
+    updateDemoLink();
   }
   /* one link flips between the sample laptop and real readings; hidden when there is nothing to flip to */
   function updateDemoLink() {
@@ -279,7 +273,7 @@
       SUGGESTIONS.forEach((t) => { const b = el("button", { type: "button", text: t }); b.onclick = () => ask(t); $("suggest").append(b); });
       setBusy(false); loadHardware();
     } catch (e) {
-      $("subtitle").textContent = "Not connected"; $("subtitle").dataset.state = "err"; banner(e.message, () => location.reload());
+      banner(e.message, () => location.reload());
       $("hw-body").replaceChildren(el("p", { class: "muted", text: "Hardware readings will appear once the backend is reachable." }));
     }
     $("q").focus();

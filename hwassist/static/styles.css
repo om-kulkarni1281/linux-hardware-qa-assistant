@@ -126,17 +126,12 @@ h1 em{font-family:var(--serif);font-style:italic;font-weight:400;color:var(--rus
 .convo-head h2{font-size:1.75rem;font-weight:500;letter-spacing:-.03em;line-height:1.15}
 .ghost-light{background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.2);color:var(--on-navy);border-radius:11px;padding:8px 16px;font-size:.9rem}
 .ghost-light:hover:not(:disabled){background:rgba(255,255,255,.14)}
-.status{display:flex;align-items:center;gap:9px;padding:13px 28px;margin:0 0 0;font-size:.82rem;color:var(--mute);border-bottom:1px solid var(--line)}
-.status::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--ok);flex:none}
-.status[data-state=busy]::before{background:var(--warn);animation:pulse 1.2s infinite}
-.status[data-state=err]::before{background:var(--bad)}
-@keyframes pulse{50%{opacity:.3}}
 
 #log{flex:1;min-height:0;overflow:auto;padding:22px 28px 8px;display:flex;flex-direction:column;gap:16px;scroll-behavior:smooth}
 .empty{margin:auto;max-width:56ch;text-align:center;padding:12px}
 .empty svg{width:26px;height:26px;stroke:var(--ink);fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;margin-bottom:12px}
-.empty h3{font-size:1.3rem;font-weight:500;letter-spacing:-.02em;margin-bottom:6px}
-.chips{display:flex;flex-wrap:wrap;justify-content:center;gap:9px;margin-top:20px}
+.empty h3{font-size:1.3rem;font-weight:500;letter-spacing:-.02em;margin-bottom:0}
+.chips{display:flex;flex-wrap:wrap;justify-content:center;gap:9px;margin-top:16px}
 .chips button{background:var(--surface);border:1px solid var(--line);border-radius:999px;padding:8px 15px;font-size:.88rem;box-shadow:0 1px 0 rgba(17,28,46,.03)}
 .chips button:hover:not(:disabled){border-color:var(--accent);color:var(--rust);background:var(--soft)}
 
@@ -182,7 +177,7 @@ details.tools code{display:block;font-family:var(--mono);margin-top:3px;overflow
   body[data-tab=chat] #hw{display:none}
   body[data-tab=hw] #chat{display:none}
   :root{--panel-h:clamp(520px,78dvh,760px)}
-  .convo-head{padding:18px 18px;gap:12px} .status{padding:11px 18px} #log{padding:16px 16px 6px} #form{padding:10px 14px 14px}
+  .convo-head{padding:18px 18px;gap:12px} #log{padding:16px 16px 6px} #form{padding:10px 14px 14px}
   .convo-head h2{font-size:1.4rem}
   .msg{max-width:95%}
 }
