@@ -1,6 +1,6 @@
 "use strict";
 /* Hardware Assistant front end. Plain JS, no dependencies, no external requests.
-   All text from the server or from hardware is inserted with textContent (never innerHTML). */
+   All text from the server or from hardware is inserted as text nodes, never parsed as HTML. */
 (() => {
   const $ = (id) => document.getElementById(id);
   const state = { sessionId: null, busy: false, status: null, source: null, engine: "auto", history: [], histIdx: -1, bannerKind: null };
@@ -112,7 +112,8 @@
 
   function setBusy(b) {
     state.busy = b;
-    for (const id of ["q", "send", "source", "engine", "new-chat"]) $(id).disabled = b;
+    for (const id of ["q", "send", "source", "engine", "new-chat", "use-demo"]) $(id).disabled = b;
+    const st = $("subtitle"); if (st.dataset.state !== "err") st.dataset.state = b ? "busy" : "ok";
     document.querySelectorAll("#suggest button, .ask").forEach((x) => (x.disabled = b));
   }
 
@@ -173,7 +174,8 @@
         const m = s.meter && (() => { try { return s.meter(r.data); } catch (_) { return null; } })();
         if (m) {
           const hot = !m.invert && m.pct >= 85;
-          card.append(el("div", { class: "meter" + (hot ? " hot" : ""), role: "meter", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(m.pct), "aria-label": m.label }, el("i", { style: `width:${Math.max(0, Math.min(100, m.pct))}%` })),
+          const fill = el("i"); fill.style.width = `${Math.max(0, Math.min(100, m.pct))}%`; // CSSOM, not a style="" attribute: our CSP forbids inline styles
+          card.append(el("div", { class: "meter" + (hot ? " hot" : ""), role: "meter", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(m.pct), "aria-label": m.label }, fill),
             el("div", { class: "muted small", text: m.label }));
         }
       }
@@ -181,20 +183,23 @@
         card.append(el("div", { class: "row" + (bad ? " bad" : "") }, el("span", { class: "k", text: k }), el("span", { class: "lead" }), el("span", { class: "v", text: v }))));
       body.append(card);
     }
-    $("hw-title").textContent = payload.label;
+    const src = state.status && state.status.sources.find((x) => x.id === payload.source);
+    $("hw-label").textContent = payload.label;
+    $("hw-desc").textContent = src ? src.description : "";
     $("hw-time").textContent = `Read at ${new Date(payload.generated_at * 1000).toLocaleTimeString()}`;
     setBusyAsk(state.busy);
   }
   const setBusyAsk = (b) => document.querySelectorAll(".ask").forEach((x) => (x.disabled = b));
 
   async function loadHardware(fresh = false) {
-    const btn = $("refresh"); btn.disabled = true; $("hw-time").textContent = "Reading hardware…";
+    const btn = $("refresh"); btn.disabled = true; btn.textContent = "Reading…"; $("hw-time").textContent = "Reading hardware…";
     if (fresh || !$("hw-body").querySelector(".card")) $("hw-body").replaceChildren(...[0, 1, 2, 3].map(() => el("div", { class: "skeleton" })));
     try { renderHardware(await api(`/api/hardware?source=${encodeURIComponent(state.source)}${fresh ? "&fresh=true" : ""}`)); }
     catch (e) {
       const retry = el("button", { type: "button", class: "ghost", text: "Try again" }); retry.onclick = () => loadHardware(true);
       $("hw-body").replaceChildren(el("p", { class: "muted", text: e.message }), retry); $("hw-time").textContent = "";
-    } finally { btn.disabled = false; }
+      $("hw-label").textContent = "Couldn't read hardware";
+    } finally { btn.disabled = false; btn.textContent = "Read hardware"; }
   }
 
   /* ---------- setup & controls ---------- */
@@ -202,9 +207,20 @@
     const s = state.status; if (!s) return;
     const src = s.sources.find((x) => x.id === state.source);
     const eng = engineUsed && engineUsed !== "safety filter" ? engineUsed : (state.engine === "offline" || !s.gemini_configured ? "offline" : "gemini");
-    $("subtitle").textContent = `${src ? src.label : ""} · ${eng === "gemini" ? `Gemini (${s.model})` : "offline engine"}`;
+    $("subtitle").textContent = `Ready · ${src ? src.label : ""} · ${eng === "gemini" ? `Gemini (${s.model})` : "offline engine"}`;
+    $("subtitle").dataset.state = "ok"; updateDemoLink();
     $("privacy").textContent = state.engine === "offline" ? "Offline only: nothing leaves this machine. Read-only: the assistant can look at your hardware, never change it."
       : `${s.privacy} Read-only: it can look at your hardware, never change it.`;
+  }
+  /* one link flips between the sample laptop and real readings; hidden when there is nothing to flip to */
+  function updateDemoLink() {
+    const s = state.status; if (!s) return;
+    const live = s.sources.find((x) => x.id === "live"), b = $("use-demo");
+    const onLive = state.source === "live";
+    $("help").hidden = !onLive && !(live && live.available);
+    $("help-pre").textContent = onLive ? "Need a sample?" : "Want your own machine?";
+    b.textContent = onLive ? "Try the sample laptop" : "Use this laptop";
+    b.dataset.target = onLive ? "demo" : "live";
   }
   function switchTab(tab) {
     document.body.dataset.tab = tab;
@@ -231,7 +247,7 @@
       SUGGESTIONS.forEach((t) => { const b = el("button", { type: "button", text: t }); b.onclick = () => ask(t); $("suggest").append(b); });
       setBusy(false); loadHardware();
     } catch (e) {
-      $("subtitle").textContent = "Not connected"; banner(e.message, () => location.reload());
+      $("subtitle").textContent = "Not connected"; $("subtitle").dataset.state = "err"; banner(e.message, () => location.reload());
       $("hw-body").replaceChildren(el("p", { class: "muted", text: "Hardware readings will appear once the backend is reachable." }));
     }
     $("q").focus();
@@ -253,6 +269,7 @@
     if (e.key === "/" && !/^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName || "")) { e.preventDefault(); switchTab("chat"); q().focus(); }
   });
   $("new-chat").addEventListener("click", () => newChat());
+  $("use-demo").addEventListener("click", () => { const t = $("use-demo").dataset.target; if (state.busy || !t) return; $("source").value = t; $("source").dispatchEvent(new Event("change")); });
   $("refresh").addEventListener("click", () => loadHardware(true));
   document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("click", () => switchTab(b.dataset.tab)));
   window.addEventListener("offline", () => banner("You're offline. Messages will fail until the connection is back.", null, "net"));

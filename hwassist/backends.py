@@ -255,7 +255,7 @@ def _r_storage(d, q=""):
     lines = " ".join(f"{x['name']}: {x['model'] or 'unknown model'}, {x['size_human']}, {x['kind']}." for x in disks)
     if "nvme" in q:
         n = [x for x in disks if "NVMe" in x["kind"]]
-        lead = (f"Yes, {', '.join(x['name'] for x in n)} {'is' if len(n) == 1 else 'are'} NVMe. " if n else "No, none of the disks I can see is NVMe. ")
+        lead = (f"Yes, {', '.join(x['name'] for x in n)} {'is' if len(n) == 1 else 'are'} NVMe. Here's what I see: " if n else "No, none of the disks I can see is NVMe. Here's what I see: ")
         return lead + lines
     return "Disks found: " + lines
 

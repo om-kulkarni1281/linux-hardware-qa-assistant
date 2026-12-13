@@ -9,6 +9,9 @@ The LLM never guesses specs and never touches a shell. It can only call seven **
 - **Context-aware follow-ups** in both engines
 - **Strict safety model**: fixed commands, no shell, no user-controlled arguments, scoped sudo for the single privileged call, input filter before any LLM call
 
+<p align="center"><img src="docs/screenshots/ui-desktop-light.png" alt="Hardware Assistant: hero, hardware source card and conversation" width="860"></p>
+<p align="center"><sub>Screenshots use the recorded sample laptop. On your own machine the same UI shows your real readings.</sub></p>
+
 ```
 Browser UI ──/api/chat──► FastAPI ──► Agent  (per-session context · tool cache · audit trace · safety filter)
 Terminal CLI ─────────────────────────►  │
@@ -53,9 +56,13 @@ Other options: `--demo` (recorded sample laptop), `--backend offline`, `--trace`
 
 ## Web UI
 
-- **Hardware panel**: spec-sheet cards for system, CPU, memory (with usage meter and slots), storage, graphics, network and battery (charge meter, health). Each card has an **Ask** button that sends the matching question.
+<p align="center"><img src="docs/screenshots/ui-desktop-dark.png" alt="Dark theme" width="49%"> <img src="docs/screenshots/ui-mobile.png" alt="Phone layout" width="22%"></p>
+
+Design: a warm editorial look (paper background, navy ink, one orange action, an italic serif accent) with a **Source** card that shows exactly what was read and a dark **Conversation** card. Fonts (Instrument Sans / Instrument Serif, SIL OFL) are self-hosted, so the page makes no external requests.
+
+- **Source card**: shows which data source was read, how, and when, then spec-sheet cards for system, CPU, memory (with usage meter and slots), storage, graphics, network and battery (charge meter, health). Each card has an **Ask** button that sends the matching question.
 - **Chat**: follow-ups work; each answer shows the engine that produced it, response time, a **Copy** button and an expandable list of the tool calls behind it. Enter sends, Shift+Enter adds a line, ↑ recalls earlier questions, `/` focuses the box.
-- **Data source**: *This laptop (live)* · *Sample ThinkPad (recorded)* · *Sample ThinkPad, no sudo rule* (demonstrates the permission fallback).
+- **Data source** (top right, with a **Read hardware** button that re-reads on demand): *This laptop (live)* · *Sample ThinkPad (recorded)* · *Sample ThinkPad, no sudo rule* (demonstrates the permission fallback).
 - **Engine**: *Gemini with offline fallback* · *Offline only* (nothing leaves the machine). A privacy line always states what is sent where.
 - Loading skeletons, input locking while busy, friendly errors with **Try again**, offline-browser banner, light / dark / auto theme (remembered), responsive layout (tabs on phones), keyboard and screen-reader friendly, no external fonts, scripts or requests.
 
@@ -112,8 +119,8 @@ Missing binaries produce an explicit "not installed" result with an install hint
 
 ```bash
 pip install -r requirements-dev.txt
-python -m pytest -q          # 168 tests
-bash tests/e2e/run_e2e.sh    # 26 browser-level tests: real server + real index.html/app.js in jsdom
+python -m pytest -q          # 170 tests
+bash tests/e2e/run_e2e.sh    # 26 jsdom tests + 15 tests in real headless Chrome, against the real server
 python -m hwassist --selftest   # real tools on this machine + real Gemini round trip (needs GEMINI_API_KEY)
 ```
 
@@ -123,7 +130,8 @@ python -m hwassist --selftest   # real tools on this machine + real Gemini round
 - **Gemini, mocked**: retries, classification, circuit breaker, rollback, history trimming, forced tool use, duplicate/parallel calls
 - **Gemini wire format**: the real `google-genai` SDK talks real HTTP to a local fake Gemini server; asserts the exact request (tools, system prompt, `toolConfig`, `functionResponse`) and handles 429/503/403, timeouts and garbage responses
 - **API**: validation, sessions, limits, fallbacks, public-host policy
-- **Frontend E2E**: loading, errors and retry, follow-ups, history, theme, meters, copy, offline banner, XSS, mobile tabs, the live-hardware flow
+- **Frontend E2E (jsdom)**: loading, errors and retry, follow-ups, history, theme, meters, copy, offline banner, XSS, mobile tabs, the live-hardware flow
+- **Real browser (Chrome)**: no console errors or CSP violations, self-hosted fonts applied, meters at their true width, no horizontal spill at 1440/1024/768/390/320 px, keyboard shortcuts, theme, phone tabs, contrast ratio, live flow. Needs Chrome/Chromium (`CHROME_PATH`, auto-detected, or a bundled one is fetched via npm); skipped with a message if none is found
 
 CI (`.github/workflows/ci.yml`) runs all of this on every push, builds the Docker image and smoke-tests it, and runs `--selftest` against real Gemini if you add a `GEMINI_API_KEY` repository secret.
 

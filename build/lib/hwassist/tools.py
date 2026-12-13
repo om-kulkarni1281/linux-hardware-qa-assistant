@@ -1,0 +1,281 @@
+"""LLM-callable tools. Each is read-only, takes validated params, and returns structured
+JSON that already contains human-readable values and pre-computed answers (e.g. the RAM
+upgrade headroom), so the model never has to guess or do arithmetic.
+"""
+from __future__ import annotations
+
+import re
+import time
+from dataclasses import dataclass
+from typing import Any, Callable, Dict, List
+
+from . import parsers as P
+from .executor import ExecutionFailed, PermissionNeeded, ToolUnavailable
+
+_CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+
+
+class ToolError(Exception):
+    def __init__(self, message: str, hint: str = ""):
+        super().__init__(message)
+        self.hint = hint
+
+
+@dataclass(frozen=True)
+class Tool:
+    name: str
+    description: str
+    parameters: Dict[str, Any]  # JSON-schema-ish: {"properties": {...}}
+    func: Callable
+    ttl: int  # seconds a cached result stays valid (live values expire quickly)
+
+
+def _clean(obj: Any) -> Any:
+    """Hardware strings (model names, labels) are untrusted: strip control chars, cap length."""
+    if isinstance(obj, str):
+        return _CTRL.sub("", obj)[:200]
+    if isinstance(obj, dict):
+        return {k: _clean(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_clean(v) for v in obj]
+    return obj
+
+
+def _first(runner, attempts: List[Callable]):
+    """Try data sources in order (fallback hierarchy). Returns (data, source) or raises."""
+    errs = []
+    for fn in attempts:
+        try:
+            return fn()
+        except (ToolUnavailable, ExecutionFailed, ValueError, KeyError) as e:
+            errs.append(str(e))
+    raise ToolError("; ".join(errs) or "no data source available")
+
+
+# ------------------------------------------------------------------ tools
+def cpu_info(runner, args):
+    data, src = _first(runner, [
+        lambda: (P.parse_lscpu(runner.run("lscpu")), "lscpu"),
+        lambda: (P.parse_cpuinfo(runner.read("/proc/cpuinfo")), "/proc/cpuinfo (limited: lscpu unavailable)"),
+    ])
+    if data.get("max_mhz") is None:  # ARM/minimal systems: lscpu omits it, cpufreq exposes kHz
+        for key, path in (("max_mhz", "cpuinfo_max_freq"), ("min_mhz", "cpuinfo_min_freq")):
+            try:
+                data[key] = round(int(runner.read(f"/sys/devices/system/cpu/cpu0/cpufreq/{path}").strip()) / 1000)
+            except (ToolUnavailable, ValueError):
+                pass
+    return {**data, "source": src}
+
+
+def _upgrade(phys: dict, installed_bytes: int) -> dict:
+    mx, free = phys["maximum_capacity_bytes"], phys["free_slots"]
+    if not mx:
+        return {"can_determine": False, "reason": "BIOS did not report a maximum capacity"}
+    headroom = max(mx - installed_bytes, 0)
+    gib = 1024**3
+    stick = None
+    if free > 0 and headroom > 0:
+        per_slot = headroom / free / gib
+        stick = next((s for s in (128, 64, 32, 16, 8, 4, 2) if s <= per_slot), None)
+    mod_types = {m["type"] for m in phys["modules"] if m["type"]}
+    return {
+        "can_determine": True,
+        "board_max_human": P.human_bytes(mx),
+        "installed_modules_human": P.human_bytes(installed_bytes),
+        "additional_capacity_possible_human": P.human_bytes(headroom),
+        "free_slots": free,
+        "largest_single_stick_gb": stick,
+        "memory_type_to_buy": ", ".join(sorted(mod_types)) or None,
+        "can_add_ram_without_replacing": free > 0 and headroom > 0,
+        "soldered_suspected": phys["soldered_suspected"],
+        "caveat": "Maximum comes from BIOS/SMBIOS data; some vendors report it inaccurately, so check the vendor's spec sheet before buying.",
+    }
+
+
+def memory_info(runner, args):
+    usage, notes = None, []
+    try:
+        usage, usrc = _first(runner, [
+            lambda: (P.parse_free(runner.run("free")), "free -b"),
+            lambda: (P.parse_meminfo(runner.read("/proc/meminfo")), "/proc/meminfo"),
+        ])
+    except ToolError:
+        pass
+    physical, upgrade, priv = None, None, "available"
+    try:
+        physical = P.parse_dmidecode_memory(runner.run("dmidecode_memory"))
+        installed = sum(m["size_bytes"] for m in physical["modules"])
+        upgrade = _upgrade(physical, installed)
+    except PermissionNeeded:
+        priv = "unavailable: reading slot/maximum-capacity data needs root (run scripts/install_sudoers.sh once)"
+    except ToolUnavailable as e:
+        priv = f"unavailable: {e}"
+    except (ExecutionFailed, ValueError) as e:
+        priv = f"unavailable: dmidecode returned no usable data ({e})"
+    if usage is None and physical is None:
+        raise ToolError("no memory data source worked", "check that `free` or /proc/meminfo is readable")
+    out: Dict[str, Any] = {"usage": usage, "slot_and_capacity_data": priv}
+    if physical:
+        out["physical"] = physical
+        out["upgrade"] = upgrade
+    else:
+        out["hint"] = "Without root data I can report installed RAM, but not free slots or the board's maximum."
+    return out
+
+
+def storage_info(runner, args):
+    disks = None
+    for cmd in ("lsblk", "lsblk_basic"):  # second form works on older util-linux
+        if not runner.available(cmd):
+            continue
+        try:
+            disks = P.parse_lsblk(runner.run(cmd))
+            break
+        except (ExecutionFailed, ValueError, KeyError):
+            continue
+    if disks is None:
+        raise ToolError("lsblk is not installed or could not be read", "install util-linux")
+    dev = args.get("device")
+    if dev:
+        disks = [d for d in disks if d["name"] == dev]
+        if not disks:
+            raise ToolError(f"no disk named '{dev}'")
+    return {"disks": disks, "count": len(disks)}
+
+
+def gpu_info(runner, args):
+    out: Dict[str, Any] = {"gpus": [], "sources": []}
+    try:
+        out["gpus"] = [{"vendor": d["vendor"], "device": d["device"]} for d in P.pci_gpus(P.parse_lspci_mm(runner.run("lspci")))]
+        out["sources"].append("lspci")
+    except (ToolUnavailable, ExecutionFailed):
+        out["lspci"] = "unavailable (install pciutils for model names)"
+        try:  # minimal installs: PCI vendor/device ids from sysfs, no names
+            for card in sorted(n for n in runner.listdir("/sys/class/drm") if re.fullmatch(r"card\d{1,2}", n)):
+                base = f"/sys/class/drm/{card}/device/"
+                try:
+                    out["gpus"].append(P.parse_drm_ids(runner.read(base + "vendor"), runner.read(base + "device")))
+                except (ToolUnavailable, ValueError):
+                    continue
+            if out["gpus"]:
+                out["sources"].append("/sys/class/drm (ids only)")
+        except ToolUnavailable:
+            pass
+    try:
+        out["nvidia"] = P.parse_nvidia_smi(runner.run("nvidia_smi"))
+        out["sources"].append("nvidia-smi")
+    except (ToolUnavailable, ExecutionFailed):
+        out["nvidia"] = "nvidia-smi not available (normal if there is no NVIDIA driver)"
+    if not out["sources"]:
+        raise ToolError("neither lspci nor nvidia-smi is available", "install pciutils")
+    return out
+
+
+def network_info(runner, args):
+    try:
+        devs = P.pci_network(P.parse_lspci_mm(runner.run("lspci")))
+    except (ToolUnavailable, ExecutionFailed) as e:
+        try:  # no pciutils: interface names only (never MAC addresses)
+            names = [n for n in runner.listdir("/sys/class/net") if P.classify_iface(n)]
+        except ToolUnavailable:
+            raise ToolError(str(e), "install pciutils") from e
+        return {"adapters": [{"type": P.classify_iface(n), "vendor": "unknown", "device": f"interface {n} (adapter model needs pciutils)"} for n in names],
+                "note": "pciutils not installed: showing network interfaces only."}
+    return {"adapters": [{"type": d["class"], "vendor": d["vendor"], "device": d["device"]} for d in devs]}
+
+
+def system_info(runner, args):
+    def rd(p):
+        try:
+            return runner.read(p).strip() or None
+        except ToolUnavailable:
+            return None
+    d = "/sys/class/dmi/id/"
+    osr = {}
+    for path in ("/etc/os-release", "/usr/lib/os-release"):
+        try:
+            osr = P.parse_os_release(runner.read(path))
+            break
+        except ToolUnavailable:
+            continue
+    out = {
+        "machine": {"vendor": rd(d + "sys_vendor"), "model": rd(d + "product_version") or rd(d + "product_name"),
+                    "product_code": rd(d + "product_name"), "bios_version": rd(d + "bios_version"), "bios_date": rd(d + "bios_date")},
+        "os": {"name": osr.get("PRETTY_NAME"), "kernel": rd("/proc/sys/kernel/osrelease")},
+    }
+    if not any(out["machine"].values()) and not any(out["os"].values()):
+        raise ToolError("no system identification data readable")
+    return out
+
+
+def battery_info(runner, args):
+    try:
+        bats = [n for n in runner.listdir("/sys/class/power_supply") if n.startswith("BAT")]
+    except ToolUnavailable as e:
+        raise ToolError(str(e)) from e
+    if not bats:
+        return {"battery_present": False, "note": "No battery found (desktop or battery not exposed)."}
+    out = []
+    for b in bats:
+        def rd(a, b=b):
+            try:
+                return runner.read(f"/sys/class/power_supply/{b}/{a}").strip()
+            except ToolUnavailable:
+                return None
+        num = lambda v: int(v) if v and v.isdigit() else None  # noqa: E731
+        full = num(rd("energy_full")) or num(rd("charge_full"))
+        design = num(rd("energy_full_design")) or num(rd("charge_full_design"))
+        out.append({"name": b, "charge_percent": num(rd("capacity")), "status": rd("status"), "technology": rd("technology"),
+                    "cycle_count": num(rd("cycle_count")), "health_percent_of_design_capacity": P.battery_health(full, design)})
+    return {"battery_present": True, "batteries": out}
+
+
+_NONE = {"properties": {}}
+TOOLS: List[Tool] = [
+    Tool("get_cpu_info", "CPU model, physical cores, logical CPUs/threads, clock speeds, caches, architecture.", _NONE, cpu_info, 3600),
+    Tool("get_memory_info",
+         "RAM: total/used/available, plus (if permitted) physical slots, free slots, installed module types/speeds, board maximum capacity and a precomputed upgrade analysis. Use for any RAM question or upgrade question.",
+         _NONE, memory_info, 20),
+    Tool("get_storage_info",
+         "Disks: model, size, type (NVMe SSD / SATA SSD / HDD / eMMC / USB external) and partitions. Optionally filter to one disk name like 'nvme0n1'.",
+         {"properties": {"device": {"type": "string", "description": "Optional disk name, e.g. nvme0n1 or sda", "pattern": r"[A-Za-z0-9_-]{1,32}"}}},
+         storage_info, 300),
+    Tool("get_gpu_info", "Graphics adapters (integrated and discrete) and NVIDIA VRAM/driver if available.", _NONE, gpu_info, 3600),
+    Tool("get_network_hardware", "Wi-Fi and Ethernet adapters (hardware models).", _NONE, network_info, 3600),
+    Tool("get_system_info", "Laptop vendor/model, BIOS version/date, Linux distribution and kernel version.", _NONE, system_info, 3600),
+    Tool("get_battery_info", "Battery charge, status, cycle count and health versus design capacity.", _NONE, battery_info, 20),
+]
+TOOL_MAP = {t.name: t for t in TOOLS}
+
+
+def _validate(tool: Tool, args: Any) -> Dict[str, Any]:
+    if not isinstance(args, dict):
+        raise ToolError("arguments must be an object")
+    props = tool.parameters["properties"]
+    extra = set(args) - set(props)
+    if extra:
+        raise ToolError(f"unknown parameter(s): {sorted(extra)}")
+    for k, v in args.items():
+        if props[k].get("type") == "string":
+            if not isinstance(v, str) or not re.fullmatch(props[k].get("pattern", r".{0,64}"), v):
+                raise ToolError(f"invalid value for '{k}'")
+    return args
+
+
+def execute_tool(runner, name: str, args: Any = None) -> Dict[str, Any]:
+    """Single entry point used by the agent. Never raises; always returns {ok, data|error}."""
+    tool = TOOL_MAP.get(name)
+    if tool is None:
+        return {"ok": False, "error": f"Unknown tool '{name}'. Only registered read-only tools can run."}
+    t0 = time.perf_counter()
+    try:
+        data = tool.func(runner, _validate(tool, {} if args is None else args))
+        return {"ok": True, "data": _clean(data), "ms": round((time.perf_counter() - t0) * 1000)}
+    except ToolError as e:
+        return {"ok": False, "error": str(e), "hint": e.hint}
+    except PermissionNeeded as e:
+        return {"ok": False, "error": str(e), "hint": "needs the scoped sudo rule (scripts/install_sudoers.sh)"}
+    except (ToolUnavailable, ExecutionFailed) as e:
+        return {"ok": False, "error": str(e)}
+    except Exception as e:  # parser surprise on exotic hardware must not crash the chat
+        return {"ok": False, "error": f"unexpected parsing problem: {type(e).__name__}"}

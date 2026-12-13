@@ -1,1 +1,6 @@
-{ "name": "hwassist-e2e", "private": true, "type": "module", "scripts": { "test": "node frontend.test.mjs" }, "devDependencies": { "jsdom": "^24.1.0" } }
+{
+  "name": "hwassist-e2e", "private": true, "type": "module",
+  "scripts": { "test": "node frontend.test.mjs && node browser.test.mjs" },
+  "devDependencies": { "jsdom": "^24.1.0", "puppeteer-core": "^24.0.0" },
+  "optionalDependencies": { "@sparticuz/chromium": "^138.0.0" }
+}

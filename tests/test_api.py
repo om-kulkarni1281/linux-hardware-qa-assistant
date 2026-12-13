@@ -135,3 +135,27 @@ def test_unexpected_server_error_is_json_not_traceback(c, monkeypatch):
 def test_offline_engine_choice_never_builds_gemini(c, monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "x")
     assert chat(c, "what cpu", engine="offline").json()["engine"] == "offline"
+
+
+# ---------------------------------------------------------------- static assets / CSP hygiene
+def test_fonts_are_self_hosted_and_served(c):
+    css = c.get("/static/styles.css").text
+    for f in ("instrument-sans-latin-wght-normal.woff2", "instrument-serif-latin-400-italic.woff2"):
+        assert f"/static/fonts/{f}" in css
+        r = c.get(f"/static/fonts/{f}")
+        assert r.status_code == 200 and len(r.content) > 10_000 and r.content[:4] == b"wOF2"
+    assert "fonts.googleapis" not in css and "fonts.gstatic" not in c.get("/").text
+    assert c.get("/static/fonts/LICENSE.txt").status_code == 200
+    assert c.get("/static/favicon.svg").headers["content-type"].startswith("image/svg")
+
+
+def test_frontend_code_stays_csp_safe():
+    """Our CSP forbids inline styles/scripts: guard against the patterns that silently break under it."""
+    import pathlib, re
+    root = pathlib.Path(web.STATIC)
+    js, html, css = (root / "app.js").read_text(), (root / "index.html").read_text(), (root / "styles.css").read_text()
+    assert "innerHTML" not in js and "insertAdjacentHTML" not in js and "eval(" not in js
+    assert not re.search(r'style\s*:\s*[`"\']', js) and 'setAttribute("style"' not in js  # use el.style.prop = ...
+    assert 'href="data:' not in html and 'src="data:' not in html  # data: URIs are blocked by default-src 'self'
+    assert not re.search(r"<script(?![^>]*\bsrc=)[^>]*>", html) and ' style="' not in html and "onclick=" not in html
+    assert "@import" not in css and not re.search(r"url\((?!/static/|data:)", css)

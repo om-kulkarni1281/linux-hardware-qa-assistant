@@ -20,7 +20,8 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 20 }
       - run: pip install -r requirements.txt
-      - run: bash tests/e2e/run_e2e.sh
+      - run: bash tests/e2e/run_e2e.sh   # jsdom suite + real-browser suite (Chrome is preinstalled on the runner)
+        env: { CHROME_PATH: /usr/bin/google-chrome }
   docker:
     runs-on: ubuntu-latest
     steps:
