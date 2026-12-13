@@ -260,10 +260,29 @@
     return card;
   }
 
+  function buildInsightsCard(ins) {
+    const askBtn = el("button", { type: "button", class: "ask", text: "Ask", "aria-label": "Ask about hardware alerts" });
+    askBtn.onclick = () => { switchTab("chat"); ask("What hardware alerts or recommendations do I have?"); };
+    const card = el("div", { class: "card", id: "insights-card" },
+      el("div", { class: "card-head" }, icon("auto"), el("h3", { text: "Smart Insights" }), askBtn));
+    if (!ins || !ins.alerts || !ins.alerts.length) {
+      card.append(el("div", { class: "insight" },
+        el("div", { class: "insight-top" }, el("span", { class: "sev healthy", text: "HEALTHY" }), el("span", { text: (ins && ins.summary) || "All monitored hardware metrics look healthy." }))));
+      return card;
+    }
+    ins.alerts.forEach((a) => {
+      card.append(el("div", { class: "insight" },
+        el("div", { class: "insight-top" }, el("span", { class: `sev ${a.severity}`, text: a.severity }), el("span", { text: `${a.title} · ${a.metric}` })),
+        el("p", { class: "insight-msg", text: `${a.reason} ${a.recommendation}` })));
+    });
+    return card;
+  }
+
   function renderHardware(payload) {
     const body = $("hw-body"); body.replaceChildren();
     state.lastHardware = payload;
     if ($("export-hw")) $("export-hw").hidden = false;
+    if (payload.insights) body.append(buildInsightsCard(payload.insights));
     const cpuR = payload.tools && payload.tools.get_cpu_info;
     if (cpuR && cpuR.ok && cpuR.data && cpuR.data.usage_percent != null) {
       state.cpuHistory.push(cpuR.data.usage_percent);

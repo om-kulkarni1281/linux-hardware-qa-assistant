@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
 from .guard import HELP
+from .insights import analyze_hardware
 from .tools import TOOLS
 
 
@@ -196,6 +197,8 @@ _TOPICS = [
     ("get_system_info", r"\b(model|bios|distro|kernel|linux|windows|os|manufacturer|vendor|machine|laptop)\b"),
 ]
 _OVERVIEW = r"\b(specs?|overview|everything|summary|summari[sz]e|all hardware)\b"
+_ALERT_Q = re.compile(r"\b(alerts?|warnings?|recommendations?|insights?|health check|issues?|problems?|recommend)\b", re.I)
+_ALERT_TOOLS = ["get_cpu_info", "get_memory_info", "get_storage_info", "get_battery_info", "get_gpu_info"]
 _FOLLOWUP = re.compile(r"\b(it|its|that|those|them|this|these|also|more|again|details?|else|further)\b|^\s*(and|what about|how about)\b", re.I)
 def _fail(label, r):
     msg = f"I can't determine {label}: {r.get('error', 'no data')}."
@@ -384,6 +387,8 @@ _RENDER = {"get_cpu_info": ("the CPU", _r_cpu), "get_memory_info": ("memory deta
 def route_topics(text: str) -> List[str]:
     """Which tools does this question obviously need? (used to force tool use with Gemini)"""
     low = text.lower()
+    if _ALERT_Q.search(low):
+        return list(_ALERT_TOOLS)
     if re.search(_OVERVIEW, low):
         return [n for n, _ in _TOPICS if n != "get_network_hardware"]
     return [n for n, rx in _TOPICS if re.search(rx, low)]
@@ -396,16 +401,21 @@ class OfflineBackend:
     def __init__(self, capabilities: str = ""):
         self._last: list = []   # tool calls of the previous question, for "how much of it is free?"
         self._q = ""
+        self._mode = ""
 
     def reset(self):
-        self._last, self._q = [], ""
+        self._last, self._q, self._mode = [], "", ""
 
     def rollback(self):
         pass
 
     def start_turn(self, text: str, force_tools=None) -> Reply:
         low = self._q = text.lower()
-        if re.search(_OVERVIEW, low):
+        self._mode = ""
+        if _ALERT_Q.search(low):
+            self._mode = "alerts"
+            calls = [(n, {}) for n in _ALERT_TOOLS]
+        elif re.search(_OVERVIEW, low):
             calls = [(n, {}) for n, _ in _TOPICS if n != "get_network_hardware"]
         else:
             calls = [(n, {}) for n, rx in _TOPICS if re.search(rx, low)]
@@ -422,6 +432,12 @@ class OfflineBackend:
         return Reply(tool_calls=calls)
 
     def submit_tool_results(self, results):
+        if self._mode == "alerts":
+            ins = analyze_hardware(dict(results))
+            if not ins["alerts"]:
+                return Reply(text=ins["summary"])
+            lines = [f"[{a['severity'].upper()}] {a['title']} ({a['metric']}): {a['reason']} {a['recommendation']}" for a in ins["alerts"]]
+            return Reply(text="\n".join(lines))
         parts = []
         for name, r in results:
             label, fn = _RENDER[name]
