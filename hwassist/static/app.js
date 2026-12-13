@@ -184,6 +184,21 @@
       body.append(card);
     }
     const src = state.status && state.status.sources.find((x) => x.id === payload.source);
+    const isLive = payload.source === "live";
+    const badge = $("hw-badge");
+    badge.hidden = false;
+    badge.dataset.kind = isLive ? "live" : "sample";
+    badge.textContent = isLive ? (state.status && state.status.in_docker ? "LIVE · DOCKER VM" : "LIVE HARDWARE") : "SAMPLE DATA";
+    const noteEl = $("hw-note");
+    if (isLive && state.status && state.status.environment_note) {
+      noteEl.textContent = state.status.environment_note;
+      noteEl.hidden = false;
+    } else if (!isLive) {
+      noteEl.textContent = "Showing recorded sample ThinkPad data — not your physical laptop.";
+      noteEl.hidden = false;
+    } else {
+      noteEl.hidden = true;
+    }
     $("hw-label").textContent = payload.label;
     $("hw-desc").textContent = src ? src.description : "";
     $("hw-time").textContent = `Read at ${new Date(payload.generated_at * 1000).toLocaleTimeString()}`;
@@ -207,7 +222,8 @@
     const s = state.status; if (!s) return;
     const src = s.sources.find((x) => x.id === state.source);
     const eng = engineUsed && engineUsed !== "safety filter" ? engineUsed : (state.engine === "offline" || !s.gemini_configured ? "offline" : "gemini");
-    $("subtitle").textContent = `Ready · ${src ? src.label : ""} · ${eng === "gemini" ? `Gemini (${s.model})` : "offline engine"}`;
+    const kind = state.source === "live" ? (s.in_docker ? "Live (Docker VM)" : "Live hardware") : "Sample data";
+    $("subtitle").textContent = `Ready · ${kind}: ${src ? src.label : ""} · ${eng === "gemini" ? `Gemini (${s.model})` : "offline engine"}`;
     $("subtitle").dataset.state = "ok"; updateDemoLink();
     $("privacy").textContent = state.engine === "offline" ? "Offline only: nothing leaves this machine. Read-only: the assistant can look at your hardware, never change it."
       : `${s.privacy} Read-only: it can look at your hardware, never change it.`;

@@ -1,0 +1,14 @@
+services:
+  hwassist:
+    build: .
+    container_name: hwassist
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
+      # Local container mode: enables live inspection of the Linux container/WSL2 VM.
+      # For public/hosted deployments, keep HWA_HOSTED=1 and HWA_ALLOW_LIVE=0 (Dockerfile defaults).
+      HWA_HOSTED: "0"
+      HWA_ALLOW_LIVE: "1"
+      HWA_DEFAULT_SOURCE: "live"

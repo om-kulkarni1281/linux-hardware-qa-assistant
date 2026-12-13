@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import logging
 import os
+import platform
 import sys
 import time
 import uuid
@@ -63,6 +64,21 @@ SOURCES = {
 def default_source() -> str:
     want = os.environ.get("HWA_DEFAULT_SOURCE", "live" if IS_LINUX and not HOSTED else "demo")
     return want if want in SOURCES and SOURCES[want]["available"] else "demo"
+
+
+def _environment_info() -> dict:
+    in_docker = Path("/.dockerenv").exists()
+    rel = platform.release().lower() if IS_LINUX else ""
+    in_wsl = IS_LINUX and ("microsoft" in rel or "wsl" in rel)
+    if in_docker and in_wsl:
+        note = ("Running inside Docker Desktop (WSL2 Linux VM): live mode sees virtualized "
+                "VM hardware (Virtual Disk, Basic Render Driver, VM-capped RAM) rather than "
+                "native physical laptop hardware. Run natively on Linux for full bare-metal detection.")
+    elif in_docker:
+        note = "Running inside a Docker container: live mode inspects the Linux container environment."
+    else:
+        note = None
+    return {"in_docker": in_docker, "in_wsl": in_wsl, "environment_note": note}
 
 
 def make_runner(source: str):
@@ -168,10 +184,12 @@ def health():
 @app.get("/api/status")
 def status():
     key = bool(os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY"))
+    env_info = _environment_info()
     return {
         "version": __version__, "hosted": HOSTED, "default_source": default_source(),
         "model": os.environ.get("HWA_MODEL", "gemini-2.5-flash"), "gemini_configured": key,
         "max_message_chars": 500, "session_minutes": SESSION_TTL // 60,
+        **env_info,
         "privacy": ("With the Gemini engine, your question and the hardware readings it needs are sent to Google. "
                     "Choose “Offline only” to keep everything on this machine." if key
                     else "No Gemini key is configured, so everything stays on this machine."),

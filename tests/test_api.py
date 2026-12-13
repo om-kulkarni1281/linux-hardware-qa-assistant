@@ -24,6 +24,8 @@ def test_status(c):
     s = c.get("/api/status").json()
     assert {x["id"] for x in s["sources"]} == {"live", "demo", "demo_noroot"} and len(s["engines"]) == 2
     assert s["gemini_configured"] is False
+    assert isinstance(s["in_docker"], bool) and isinstance(s["in_wsl"], bool)
+    assert "environment_note" in s
 
 
 def test_index_and_static_assets(c):
