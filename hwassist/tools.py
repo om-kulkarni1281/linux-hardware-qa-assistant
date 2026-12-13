@@ -56,6 +56,55 @@ def _first(runner, attempts: List[Callable]):
 
 
 # ------------------------------------------------------------------ tools
+_LINUX_PREV_STAT: Optional[Dict[str, tuple]] = None
+
+
+def _linux_cpu_usage(runner) -> Dict[str, Any]:
+    global _LINUX_PREV_STAT
+    try:
+        s1 = P.parse_proc_stat(runner.read("/proc/stat"))
+    except ToolUnavailable:
+        return {"usage_percent": None, "per_core_usage": None}
+    if not s1:
+        return {"usage_percent": None, "per_core_usage": None}
+    if getattr(runner, "name", None) != "live":
+        return {"usage_percent": None, "per_core_usage": None}
+    prev = _LINUX_PREV_STAT
+    if prev is None:
+        time.sleep(0.12)
+        try:
+            s2 = P.parse_proc_stat(runner.read("/proc/stat"))
+        except ToolUnavailable:
+            return {"usage_percent": None, "per_core_usage": None}
+        _LINUX_PREV_STAT = s2
+        return P.compute_cpu_usage(s1, s2)
+    _LINUX_PREV_STAT = s1
+    return P.compute_cpu_usage(prev, s1)
+
+
+def _linux_cpu_temp(runner) -> Optional[float]:
+    try:
+        zones = [z for z in runner.listdir("/sys/class/thermal") if re.fullmatch(r"thermal_zone\d{1,2}", z)]
+    except ToolUnavailable:
+        return None
+    preferred = ("x86_pkg_temp", "k10temp", "coretemp", "cpu-thermal", "acpitz")
+    best: Optional[float] = None
+    best_rank = len(preferred) + 1
+    for z in zones:
+        try:
+            ztype = runner.read(f"/sys/class/thermal/{z}/type").strip().lower()
+            raw = int(runner.read(f"/sys/class/thermal/{z}/temp").strip())
+        except (ToolUnavailable, ValueError):
+            continue
+        c = round(raw / 1000.0, 1)
+        if not (-20.0 <= c <= 130.0):
+            continue
+        rank = next((i for i, p in enumerate(preferred) if p in ztype), len(preferred))
+        if rank < best_rank:
+            best, best_rank = c, rank
+    return best
+
+
 def cpu_info(runner, args):
     if getattr(runner, "platform_name", "linux") == "windows":
         return W.cpu_info(runner, args)
@@ -63,12 +112,17 @@ def cpu_info(runner, args):
         lambda: (P.parse_lscpu(runner.run("lscpu")), "lscpu"),
         lambda: (P.parse_cpuinfo(runner.read("/proc/cpuinfo")), "/proc/cpuinfo (limited: lscpu unavailable)"),
     ])
-    if data.get("max_mhz") is None:  # ARM/minimal systems: lscpu omits it, cpufreq exposes kHz
-        for key, path in (("max_mhz", "cpuinfo_max_freq"), ("min_mhz", "cpuinfo_min_freq")):
+    for key, path in (("max_mhz", "cpuinfo_max_freq"), ("min_mhz", "cpuinfo_min_freq"), ("current_mhz", "scaling_cur_freq")):
+        if data.get(key) is None:
             try:
                 data[key] = round(int(runner.read(f"/sys/devices/system/cpu/cpu0/cpufreq/{path}").strip()) / 1000)
             except (ToolUnavailable, ValueError):
                 pass
+    usage = _linux_cpu_usage(runner)
+    data.setdefault("current_mhz", None)
+    data["usage_percent"] = usage["usage_percent"]
+    data["per_core_usage"] = usage["per_core_usage"]
+    data["temperature_c"] = _linux_cpu_temp(runner)
     return {**data, "source": src}
 
 
@@ -278,7 +332,7 @@ def battery_info(runner, args):
 
 _NONE = {"properties": {}}
 TOOLS: List[Tool] = [
-    Tool("get_cpu_info", "CPU model, physical cores, logical CPUs/threads, clock speeds, caches, architecture.", _NONE, cpu_info, 3600),
+    Tool("get_cpu_info", "CPU model, physical cores, logical CPUs/threads, live usage %, per-core usage, current/min/max clock speeds, temperature (if exposed), caches, architecture.", _NONE, cpu_info, 2),
     Tool("get_memory_info",
          "RAM: total/used/available, plus (if permitted) physical slots, free slots, installed module types/speeds, board maximum capacity and a precomputed upgrade analysis. Use for any RAM question or upgrade question.",
          _NONE, memory_info, 20),

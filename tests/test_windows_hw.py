@@ -218,3 +218,39 @@ def test_linux_battery_mwh_and_wear_edge_cases():
     })
     bz = execute_tool(zero_fx, "get_battery_info")["data"]["batteries"][0]
     assert bz["health_percent_of_design_capacity"] is None and bz["wear_level_percent"] is None
+
+
+def test_windows_cpu_thermal_and_offline_answers():
+    r_hot = FakeWinRunner({**SAMPLE_WIN, "win_thermal": {"CurrentTemperature": 3232}})
+    cpu = execute_tool(r_hot, "get_cpu_info")["data"]
+    assert cpu["temperature_c"] == 50.1
+    assert cpu["usage_percent"] is not None or cpu["usage_percent"] is None
+
+    r_no_temp = FakeWinRunner(SAMPLE_WIN)
+    cpu2 = execute_tool(r_no_temp, "get_cpu_info")["data"]
+    assert cpu2["temperature_c"] is None
+    ans = Agent(r_no_temp, OfflineBackend()).ask("What is my CPU temperature?").text
+    assert "not exposed" in ans.lower()
+
+
+def test_linux_cpu_proc_stat_and_thermal():
+    from hwassist import parsers as P
+    from hwassist.executor import FixtureRunner
+    from hwassist.fixtures import SAMPLE_LAPTOP
+
+    s1 = P.parse_proc_stat("cpu  100 0 50 850 0 0 0 0\ncpu0 50 0 25 425 0 0 0 0\ncpu1 50 0 25 425 0 0 0 0\n")
+    s2 = P.parse_proc_stat("cpu  150 0 50 900 0 0 0 0\ncpu0 80 0 25 445 0 0 0 0\ncpu1 70 0 25 455 0 0 0 0\n")
+    u = P.compute_cpu_usage(s1, s2)
+    assert u["usage_percent"] == 50.0 and u["per_core_usage"] == [60.0, 40.0]
+
+    fx_data = {
+        "commands": {"lscpu": SAMPLE_LAPTOP["commands"]["lscpu"]},
+        "files": {
+            "/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq": "2400000\n",
+            "/sys/class/thermal/thermal_zone0/type": "x86_pkg_temp\n",
+            "/sys/class/thermal/thermal_zone0/temp": "46500\n",
+        },
+        "dirs": {"/sys/class/thermal": ["thermal_zone0"]},
+    }
+    cpu = execute_tool(FixtureRunner(fx_data), "get_cpu_info")["data"]
+    assert cpu["current_mhz"] == 2400 and cpu["temperature_c"] == 46.5

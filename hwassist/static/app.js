@@ -3,7 +3,7 @@
    All text from the server or from hardware is inserted as text nodes, never parsed as HTML. */
 (() => {
   const $ = (id) => document.getElementById(id);
-  const state = { sessionId: null, busy: false, status: null, source: null, engine: "auto", history: [], histIdx: -1, bannerKind: null, lastHardware: null };
+  const state = { sessionId: null, busy: false, status: null, source: null, engine: "auto", history: [], histIdx: -1, bannerKind: null, lastHardware: null, cpuHistory: [], cpuTimer: null };
   const SUGGESTIONS = ["Can I add more RAM, and how much?", "Is my SSD NVMe?", "What CPU do I have?", "And what about the GPU?", "How healthy is my battery?"];
   const ENGINE_LABEL = { gemini: "Gemini", offline: "Offline engine", "safety filter": "Safety filter" };
   const ENGINE_OPTION_LABEL = { auto: "Gemini (API + automatic offline fallback)", offline: "Offline only (local hardware data)" };
@@ -137,7 +137,17 @@
     { title: "System", tool: "get_system_info", icon: "system", ask: "What laptop is this, and which Linux am I running?",
       rows: (d) => [["Model", [d.machine.vendor, d.machine.model].filter(Boolean).join(" ")], ["BIOS", d.machine.bios_version], ["OS", d.os.name], ["Kernel", d.os.kernel]] },
     { title: "Processor", tool: "get_cpu_info", icon: "cpu", ask: "Tell me about my CPU.",
-      rows: (d) => [["Model", d.model], ["Cores / threads", `${d.physical_cores ?? "?"} / ${d.logical_cpus ?? "?"}`], ["Max clock", d.max_mhz ? `${(d.max_mhz / 1000).toFixed(1)} GHz` : null], ["Virtual machine", d.hypervisor]] },
+      meter: (d) => d.usage_percent != null ? { pct: Math.round(d.usage_percent), label: `${d.usage_percent}% CPU usage` } : null,
+      rows: (d) => [
+        ["Model", d.model],
+        ["Architecture", d.architecture],
+        ["Cores / threads", `${d.physical_cores ?? "?"} / ${d.logical_cpus ?? "?"}`],
+        ["Current clock", d.current_mhz != null ? `${(d.current_mhz / 1000).toFixed(2)} GHz` : "Not available"],
+        ["Max / min clock", [d.max_mhz ? `${(d.max_mhz / 1000).toFixed(1)} GHz` : null, d.min_mhz ? `${(d.min_mhz / 1000).toFixed(1)} GHz` : null].filter(Boolean).join(" / ") || "Not available"],
+        ["Temperature", d.temperature_c != null ? `${d.temperature_c} °C` : "Not available"],
+        ["Per-core", Array.isArray(d.per_core_usage) && d.per_core_usage.length ? d.per_core_usage.map((v) => `${Math.round(v)}%`).join(" · ") : null],
+        ["Virtual machine", d.hypervisor],
+      ] },
     { title: "Memory", tool: "get_memory_info", icon: "memory", ask: "Can I add more RAM, and how much?",
       meter: (d) => d.usage && d.usage.used_percent != null ? { pct: d.usage.used_percent, label: `${d.usage.used_percent}% in use` } : null,
       rows: (d) => {
@@ -180,30 +190,51 @@
         : [["Battery", "not present"]] },
   ];
 
+  function cpuSparkline() {
+    if (!state.cpuHistory.length) return null;
+    const pts = state.cpuHistory.length === 1 ? [state.cpuHistory[0], state.cpuHistory[0]] : state.cpuHistory;
+    const coords = pts.map((v, i) => `${((i / (pts.length - 1)) * 180).toFixed(1)},${(25 - (Math.max(0, Math.min(100, v)) / 100) * 22).toFixed(1)}`).join(" ");
+    const svg = document.createElementNS(SVG_NS, "svg");
+    svg.setAttribute("class", "cpu-chart"); svg.setAttribute("viewBox", "0 0 180 28"); svg.setAttribute("aria-label", "CPU usage history");
+    const pl = document.createElementNS(SVG_NS, "polyline"); pl.setAttribute("points", coords);
+    svg.append(pl); return svg;
+  }
+
+  function buildCard(s, r) {
+    const askBtn = el("button", { type: "button", class: "ask", text: "Ask", "aria-label": `Ask about ${s.title.toLowerCase()}` });
+    askBtn.onclick = () => { switchTab("chat"); ask(s.ask); };
+    const card = el("div", { class: "card", "data-tool": s.tool }, el("div", { class: "card-head" }, icon(s.icon), el("h3", { text: s.title }), askBtn));
+    let rows;
+    if (!r || !r.ok) rows = [["Unavailable", `${(r && r.error) || "no data"}${r && r.hint ? ` (${r.hint})` : ""}`, true]];
+    else {
+      try { rows = s.rows(r.data); } catch (_) { rows = [["Unavailable", "unexpected data format", true]]; }
+      const m = s.meter && (() => { try { return s.meter(r.data); } catch (_) { return null; } })();
+      if (m) {
+        const hot = !m.invert && m.pct >= 85;
+        const fill = el("i"); fill.style.width = `${Math.max(0, Math.min(100, m.pct))}%`; // CSSOM, not a style="" attribute: our CSP forbids inline styles
+        card.append(el("div", { class: "meter" + (hot ? " hot" : ""), role: "meter", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(m.pct), "aria-label": m.label }, fill),
+          el("div", { class: "muted small", text: m.label }));
+      }
+      if (s.tool === "get_cpu_info" && r.data && r.data.usage_percent != null) {
+        const chart = cpuSparkline();
+        if (chart) card.append(chart);
+      }
+    }
+    rows.map(([k, v, bad]) => [k, val(v), bad]).filter(([, v]) => v !== null).forEach(([k, v, bad]) =>
+      card.append(el("div", { class: "row" + (bad ? " bad" : "") }, el("span", { class: "k", text: k }), el("span", { class: "lead" }), el("span", { class: "v", text: v }))));
+    return card;
+  }
+
   function renderHardware(payload) {
     const body = $("hw-body"); body.replaceChildren();
     state.lastHardware = payload;
     if ($("export-hw")) $("export-hw").hidden = false;
-    for (const s of SECTIONS) {
-      const r = payload.tools[s.tool];
-      const askBtn = el("button", { type: "button", class: "ask", text: "Ask", "aria-label": `Ask about ${s.title.toLowerCase()}` }); askBtn.onclick = () => { switchTab("chat"); ask(s.ask); };
-      const card = el("div", { class: "card" }, el("div", { class: "card-head" }, icon(s.icon), el("h3", { text: s.title }), askBtn));
-      let rows;
-      if (!r || !r.ok) rows = [["Unavailable", `${(r && r.error) || "no data"}${r && r.hint ? ` (${r.hint})` : ""}`, true]];
-      else {
-        try { rows = s.rows(r.data); } catch (_) { rows = [["Unavailable", "unexpected data format", true]]; }
-        const m = s.meter && (() => { try { return s.meter(r.data); } catch (_) { return null; } })();
-        if (m) {
-          const hot = !m.invert && m.pct >= 85;
-          const fill = el("i"); fill.style.width = `${Math.max(0, Math.min(100, m.pct))}%`; // CSSOM, not a style="" attribute: our CSP forbids inline styles
-          card.append(el("div", { class: "meter" + (hot ? " hot" : ""), role: "meter", "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(m.pct), "aria-label": m.label }, fill),
-            el("div", { class: "muted small", text: m.label }));
-        }
-      }
-      rows.map(([k, v, bad]) => [k, val(v), bad]).filter(([, v]) => v !== null).forEach(([k, v, bad]) =>
-        card.append(el("div", { class: "row" + (bad ? " bad" : "") }, el("span", { class: "k", text: k }), el("span", { class: "lead" }), el("span", { class: "v", text: v }))));
-      body.append(card);
+    const cpuR = payload.tools && payload.tools.get_cpu_info;
+    if (cpuR && cpuR.ok && cpuR.data && cpuR.data.usage_percent != null) {
+      state.cpuHistory.push(cpuR.data.usage_percent);
+      if (state.cpuHistory.length > 20) state.cpuHistory.shift();
     }
+    for (const s of SECTIONS) body.append(buildCard(s, payload.tools[s.tool]));
     const src = state.status && state.status.sources.find((x) => x.id === payload.source);
     const isLive = payload.source === "live";
     const badge = $("hw-badge");
@@ -235,6 +266,7 @@
     if (fresh || !$("hw-body").querySelector(".card")) $("hw-body").replaceChildren(...[0, 1, 2, 3].map(() => el("div", { class: "skeleton" })));
     try {
       renderHardware(await api(`/api/hardware?source=${encodeURIComponent(state.source)}${fresh ? "&fresh=true" : ""}`));
+      syncCpuPolling();
       if (scrollToChat) {
         switchTab("chat");
         const chatEl = $("chat");
@@ -247,6 +279,29 @@
       $("hw-body").replaceChildren(el("p", { class: "muted", text: e.message }), retry); $("hw-time").textContent = "";
       $("hw-label").textContent = "Couldn't read hardware";
     } finally { btn.disabled = false; btn.textContent = "Read hardware"; }
+  }
+
+  function stopCpuPolling() {
+    if (state.cpuTimer) { clearInterval(state.cpuTimer); state.cpuTimer = null; }
+  }
+  function syncCpuPolling() {
+    stopCpuPolling();
+    if (state.source !== "live") return;
+    state.cpuTimer = setInterval(async () => {
+      if (document.visibilityState === "hidden" || state.source !== "live") return;
+      try {
+        const res = await api(`/api/cpu?source=${encodeURIComponent(state.source)}`, {}, 8000);
+        const r = res && res.cpu;
+        if (!r || !r.ok || !r.data) return;
+        if (r.data.usage_percent != null) {
+          state.cpuHistory.push(r.data.usage_percent);
+          if (state.cpuHistory.length > 20) state.cpuHistory.shift();
+        }
+        const cur = $("hw-body").querySelector('[data-tool="get_cpu_info"]');
+        const cpuSec = SECTIONS.find((x) => x.tool === "get_cpu_info");
+        if (cur && cpuSec) cur.replaceWith(buildCard(cpuSec, r));
+      } catch (_) { /* ignore transient poll failure */ }
+    }, 3000);
   }
 
   /* ---------- setup & controls ---------- */
@@ -269,7 +324,7 @@
       s.engines.forEach((x) => eng.append(el("option", { value: x.id, text: ENGINE_OPTION_LABEL[x.id] || x.label })));
       state.source = s.default_source; src.value = state.source; eng.value = state.engine; $("q").maxLength = s.max_message_chars || 500;
       const restart = (why) => { const had = !!log().querySelector(".msg"); newChat(false); if (had) addSystem(`${why}. Started a new conversation.`); };
-      src.onchange = () => { state.source = src.value; restart(`Switched to “${src.selectedOptions[0].text}”`); loadHardware(); };
+      src.onchange = () => { state.source = src.value; state.cpuHistory = []; stopCpuPolling(); restart(`Switched to “${src.selectedOptions[0].text}”`); loadHardware(); };
       eng.onchange = () => { state.engine = eng.value; restart(`Engine: ${eng.selectedOptions[0].text}`); };
       SUGGESTIONS.forEach((t) => { const b = el("button", { type: "button", text: t }); b.onclick = () => ask(t); $("suggest").append(b); });
       setBusy(false); loadHardware();

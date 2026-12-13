@@ -72,17 +72,19 @@ ALLOWED_FILES = tuple(
     re.compile(p)
     for p in (
         r"/proc/cpuinfo",
+        r"/proc/stat",
         r"/proc/meminfo",
         r"/proc/sys/kernel/osrelease",
         r"/etc/os-release",
         r"/usr/lib/os-release",
-        r"/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_(max|min)_freq",
+        r"/sys/devices/system/cpu/cpu0/cpufreq/(cpuinfo_(max|min)_freq|scaling_cur_freq)",
+        r"/sys/class/thermal/thermal_zone[0-9]{1,2}/(type|temp)",
         r"/sys/class/drm/card[0-9]{1,2}/device/(vendor|device)",
         _SYS_DMI,
         _SYS_BAT,
     )
 )
-ALLOWED_DIRS = {"/sys/class/power_supply", "/sys/class/drm", "/sys/class/net"}
+ALLOWED_DIRS = {"/sys/class/power_supply", "/sys/class/drm", "/sys/class/net", "/sys/class/thermal"}
 
 
 def _find_binary(name: str):
@@ -217,6 +219,7 @@ ALLOWED_WIN_QUERIES: Dict[str, str] = {
     "win_system_os": "Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version,BuildNumber,OSArchitecture | ConvertTo-Json -Compress",
     "win_battery": "Get-CimInstance Win32_Battery | Select-Object DeviceID,EstimatedChargeRemaining,BatteryStatus,Chemistry,DesignCapacity,FullChargeCapacity | ConvertTo-Json -Compress",
     "win_battery_wmi": "$s=Get-CimInstance -Namespace root/WMI -ClassName BatteryStaticData -EA SilentlyContinue|Select-Object -First 1 DesignedCapacity;$f=Get-CimInstance -Namespace root/WMI -ClassName BatteryFullChargedCapacity -EA SilentlyContinue|Select-Object -First 1 FullChargedCapacity;$c=Get-CimInstance -Namespace root/WMI -ClassName BatteryCycleCount -EA SilentlyContinue|Select-Object -First 1 CycleCount;@{DesignedCapacity=$s.DesignedCapacity;FullChargedCapacity=$f.FullChargedCapacity;CycleCount=$c.CycleCount}|ConvertTo-Json -Compress",
+    "win_thermal": "Get-CimInstance -Namespace root/WMI -ClassName MSAcpi_ThermalZoneTemperature -EA SilentlyContinue | Select-Object -First 1 CurrentTemperature | ConvertTo-Json -Compress",
 }
 
 _WIN_BATCH_SCRIPT = (
@@ -237,7 +240,8 @@ _WIN_BATCH_SCRIPT = (
     "win_system_bios=@(Get-CimInstance Win32_BIOS|Select-Object SMBIOSBIOSVersion,ReleaseDate);"
     "win_system_os=@(Get-CimInstance Win32_OperatingSystem|Select-Object Caption,Version,BuildNumber,OSArchitecture);"
     "win_battery=@(Get-CimInstance Win32_Battery|Select-Object DeviceID,EstimatedChargeRemaining,BatteryStatus,Chemistry,DesignCapacity,FullChargeCapacity);"
-    "win_battery_wmi=@{DesignedCapacity=$s.DesignedCapacity;FullChargedCapacity=$f.FullChargedCapacity;CycleCount=$c.CycleCount}"
+    "win_battery_wmi=@{DesignedCapacity=$s.DesignedCapacity;FullChargedCapacity=$f.FullChargedCapacity;CycleCount=$c.CycleCount};"
+    "win_thermal=@(Get-CimInstance -Namespace root/WMI -ClassName MSAcpi_ThermalZoneTemperature|Select-Object -First 1 CurrentTemperature)"
     "}|ConvertTo-Json -Depth 4 -Compress"
 )
 

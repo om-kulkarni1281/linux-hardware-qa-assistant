@@ -189,7 +189,7 @@ class GeminiBackend:
 _TOPICS = [
     ("get_memory_info", r"\b(ram|memory|dimm|slots?|sodimm|ddr\d?)\b"),
     ("get_storage_info", r"\b(ssd|nvme|hdd|disks?|drives?|storage|sata|partitions?|volumes?|space)\b|\b[a-z]:|\b[a-z]\s+drive\b"),
-    ("get_cpu_info", r"\b(cpu|processor|cores?|threads?|clock)\b"),
+    ("get_cpu_info", r"\b(cpu|processor|cores?|threads?|clock|frequency|usage|temp|temperature)\b"),
     ("get_gpu_info", r"\b(gpu|graphics?|video card|nvidia|vram|vga)\b"),
     ("get_battery_info", r"\b(battery|batt)\b"),
     ("get_network_hardware", r"\b(wi-?fi|wireless|ethernet|network|lan)\b"),
@@ -211,9 +211,16 @@ def _r_cpu(d, q=""):
     s = f"Your CPU is {'an' if model[:1].lower() in 'aeiou' else 'a'} {model}"
     bits = [_plural(d["physical_cores"], "physical core") if d.get("physical_cores") else None,
             _plural(d["logical_cpus"], "thread") if d.get("logical_cpus") else None,
+            f"currently at {d['current_mhz']} MHz" if d.get("current_mhz") else None,
             f"up to {d['max_mhz'] / 1000:.1f} GHz" if d.get("max_mhz") else None]
     bits = [b for b in bits if b]
     s += f" ({', '.join(bits)})." if bits else "."
+    if d.get("usage_percent") is not None:
+        s += f" Current CPU usage is {d['usage_percent']}%."
+    if d.get("temperature_c") is not None:
+        s += f" Temperature is {d['temperature_c']}°C."
+    elif re.search(r"\b(temp|temperature)\b", q):
+        s += " CPU temperature is not exposed by this system's sensors."
     if d.get("hypervisor"):
         s += f" It is running inside a {d['hypervisor']} virtual machine, so these are virtual CPUs."
     if "limited" in d["source"]:

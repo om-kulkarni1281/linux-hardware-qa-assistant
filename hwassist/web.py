@@ -38,7 +38,7 @@ from .backends import OfflineBackend
 from .cli import build_agent
 from .executor import FixtureRunner, LiveRunner, make_live_runner
 from .fixtures import SAMPLE_LAPTOP
-from .tools import TOOLS
+from .tools import TOOLS, execute_tool
 
 log = logging.getLogger("hwassist.web")
 STATIC = Path(__file__).parent / "static"
@@ -243,6 +243,14 @@ def hardware(request: Request, source: SourceId = "live", fresh: bool = False):
     with _lock:
         ag = _OVERVIEW.get(source) or _OVERVIEW.setdefault(source, Agent(make_runner(source), OfflineBackend(), fallback=None))
     return {"source": source, "label": SOURCES[source]["label"], "generated_at": int(time.time()), "tools": ag.overview(fresh=fresh)}
+
+
+@app.get("/api/cpu")
+def cpu_live(request: Request, source: SourceId = "live"):
+    _rate_limit(request, "cpu", max(HW_RATE_PER_MIN * 2, 60))
+    if not SOURCES[source]["available"]:
+        raise HTTPException(403, f"Live hardware detection is unavailable here ({SOURCES[source]['reason']}). Choose the sample laptop.")
+    return {"source": source, "generated_at": int(time.time()), "cpu": execute_tool(make_runner(source), "get_cpu_info")}
 
 
 @app.post("/api/chat")

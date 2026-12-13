@@ -80,15 +80,62 @@ def parse_lscpu(text: str) -> Dict[str, Any]:
 def parse_cpuinfo(text: str) -> Dict[str, Any]:
     """Fallback when lscpu is missing."""
     kv = _kv_lines(text)
+    try:
+        cur_mhz: Optional[int] = round(float(kv["cpu mhz"]))
+    except (KeyError, ValueError, TypeError):
+        cur_mhz = None
     return {
         "model": kv.get("model name") or kv.get("Hardware") or kv.get("Processor"),
         "vendor": kv.get("vendor_id"),
         "architecture": None,
         "physical_cores": None,
         "logical_cpus": len(re.findall(r"^processor\s*:", text, re.M)) or None,
-        "threads_per_core": None, "max_mhz": None, "min_mhz": None,
+        "threads_per_core": None, "current_mhz": cur_mhz,
+        "max_mhz": None, "min_mhz": None,
         "l2_cache": None, "l3_cache": None, "virtualization": None, "hypervisor": None,
     }
+
+
+def parse_proc_stat(text: str) -> Dict[str, tuple]:
+    """Parse /proc/stat CPU lines into {cpu_id: (idle_ticks, total_ticks)}."""
+    out: Dict[str, tuple] = {}
+    for line in text.splitlines():
+        if not line.startswith("cpu"):
+            continue
+        parts = line.split()
+        if len(parts) < 5:
+            continue
+        nums = []
+        for p in parts[1:]:
+            try:
+                nums.append(int(p))
+            except ValueError:
+                break
+        if len(nums) >= 4:
+            idle = nums[3] + (nums[4] if len(nums) > 4 else 0)
+            out[parts[0]] = (idle, sum(nums))
+    return out
+
+
+def compute_cpu_usage(prev: Dict[str, tuple], curr: Dict[str, tuple]) -> Dict[str, Any]:
+    """Compute overall and per-core CPU usage % from two /proc/stat snapshots."""
+    overall = None
+    if "cpu" in prev and "cpu" in curr:
+        di = curr["cpu"][0] - prev["cpu"][0]
+        dt = curr["cpu"][1] - prev["cpu"][1]
+        if dt > 0:
+            overall = max(0.0, min(100.0, round(100.0 * (dt - di) / dt, 1)))
+    per_core: List[float] = []
+    idx = 0
+    while f"cpu{idx}" in curr:
+        k = f"cpu{idx}"
+        if k in prev:
+            di = curr[k][0] - prev[k][0]
+            dt = curr[k][1] - prev[k][1]
+            if dt > 0:
+                per_core.append(max(0.0, min(100.0, round(100.0 * (dt - di) / dt, 1))))
+        idx += 1
+    return {"usage_percent": overall, "per_core_usage": per_core or None}
 
 
 # ---------------------------------------------------------------- memory

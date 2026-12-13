@@ -8,8 +8,12 @@ from __future__ import annotations
 
 import ctypes
 import json
+import os
 import re
-from typing import Any, Dict, List, Optional
+import threading
+import time
+from ctypes import wintypes
+from typing import Any, Dict, List, Optional, Tuple
 
 from . import parsers as P
 from .executor import ExecutionFailed, ToolUnavailable
@@ -117,6 +121,125 @@ def _kb_human(kb: Any) -> Optional[str]:
     return f"{n // 1024} MiB" if n >= 1024 and n % 1024 == 0 else f"{n} KiB"
 
 
+class _FILETIME(ctypes.Structure):
+    _fields_ = [("dwLowDateTime", wintypes.DWORD), ("dwHighDateTime", wintypes.DWORD)]
+
+
+class _SYS_PROC_PERF(ctypes.Structure):
+    _fields_ = [
+        ("IdleTime", ctypes.c_longlong),
+        ("KernelTime", ctypes.c_longlong),
+        ("UserTime", ctypes.c_longlong),
+        ("DpcTime", ctypes.c_longlong),
+        ("InterruptTime", ctypes.c_longlong),
+        ("InterruptCount", ctypes.c_ulong),
+    ]
+
+
+class _PROC_POWER_INFO(ctypes.Structure):
+    _fields_ = [
+        ("Number", ctypes.c_ulong),
+        ("MaxMhz", ctypes.c_ulong),
+        ("CurrentMhz", ctypes.c_ulong),
+        ("MhzLimit", ctypes.c_ulong),
+        ("MaxIdleState", ctypes.c_ulong),
+        ("CurrentIdleState", ctypes.c_ulong),
+    ]
+
+
+_CPU_LOCK = threading.Lock()
+_PREV_SYS_TIMES: Optional[Tuple[int, int]] = None
+_PREV_PER_CORE: Optional[List[Tuple[int, int]]] = None
+
+
+def _ft_int(ft: _FILETIME) -> int:
+    return (ft.dwHighDateTime << 32) | ft.dwLowDateTime
+
+
+def _read_sys_times() -> Optional[Tuple[int, int]]:
+    try:
+        i, k, u = _FILETIME(), _FILETIME(), _FILETIME()
+        if ctypes.windll.kernel32.GetSystemTimes(ctypes.byref(i), ctypes.byref(k), ctypes.byref(u)):
+            return _ft_int(i), _ft_int(k) + _ft_int(u)
+    except Exception:
+        pass
+    return None
+
+
+def _read_per_core_times(ncpu: int) -> Optional[List[Tuple[int, int]]]:
+    if ncpu <= 0:
+        return None
+    try:
+        arr = (_SYS_PROC_PERF * ncpu)()
+        ret_len = ctypes.c_ulong(0)
+        rc = ctypes.windll.ntdll.NtQuerySystemInformation(8, arr, ctypes.sizeof(arr), ctypes.byref(ret_len))
+        if rc == 0:
+            return [(arr[idx].IdleTime, arr[idx].KernelTime + arr[idx].UserTime) for idx in range(ncpu)]
+    except Exception:
+        pass
+    return None
+
+
+def _sample_cpu_usage(logical_cpus: Optional[int]) -> Tuple[Optional[float], Optional[List[float]]]:
+    global _PREV_SYS_TIMES, _PREV_PER_CORE
+    ncpu = logical_cpus or os.cpu_count() or 1
+    with _CPU_LOCK:
+        s1 = _PREV_SYS_TIMES
+        p1 = _PREV_PER_CORE
+        if s1 is None:
+            s1 = _read_sys_times()
+            p1 = _read_per_core_times(ncpu)
+            if s1 is None:
+                return None, None
+            time.sleep(0.12)
+        s2 = _read_sys_times()
+        p2 = _read_per_core_times(ncpu)
+        if s2 is None:
+            return None, None
+        _PREV_SYS_TIMES = s2
+        _PREV_PER_CORE = p2
+
+    overall = None
+    di, dt = s2[0] - s1[0], s2[1] - s1[1]
+    if dt > 0:
+        overall = max(0.0, min(100.0, round(100.0 * (dt - di) / dt, 1)))
+    per_core = None
+    if p1 and p2 and len(p1) == len(p2):
+        vals = []
+        for a, b in zip(p1, p2):
+            cdi, cdt = b[0] - a[0], b[1] - a[1]
+            vals.append(max(0.0, min(100.0, round(100.0 * (cdt - cdi) / cdt, 1))) if cdt > 0 else 0.0)
+        per_core = vals
+    return overall, per_core
+
+
+def _current_clock_mhz(logical_cpus: Optional[int]) -> Tuple[Optional[int], Optional[int]]:
+    ncpu = logical_cpus or os.cpu_count() or 1
+    try:
+        arr = (_PROC_POWER_INFO * ncpu)()
+        rc = ctypes.windll.powrprof.CallNtPowerInformation(11, None, 0, arr, ctypes.sizeof(arr))
+        if rc == 0:
+            cur = int(arr[0].CurrentMhz) or None
+            mx = int(arr[0].MaxMhz) or None
+            return cur, mx
+    except Exception:
+        pass
+    return None, None
+
+
+def _cpu_temp_c(runner) -> Optional[float]:
+    try:
+        rows = _query_list(runner, "win_thermal")
+        if rows and rows[0].get("CurrentTemperature") is not None:
+            raw = float(rows[0]["CurrentTemperature"])
+            c = round(raw / 10.0 - 273.15, 1)
+            if -20.0 <= c <= 130.0:
+                return c
+    except (ToolUnavailable, ExecutionFailed, ValueError, TypeError):
+        pass
+    return None
+
+
 def cpu_info(runner, args: Dict[str, Any]) -> Dict[str, Any]:
     rows = _query_list(runner, "win_cpu")
     if not rows:
@@ -126,6 +249,9 @@ def cpu_info(runner, args: Dict[str, Any]) -> Dict[str, Any]:
     logical = sum(int(r.get("NumberOfLogicalProcessors") or 0) for r in rows) or None
     tpc = (logical // phys) if phys and logical and logical >= phys else None
     width = c.get("AddressWidth")
+    usage_pct, per_core = _sample_cpu_usage(logical)
+    cur_mhz, pow_max_mhz = _current_clock_mhz(logical)
+    max_mhz = int(c["MaxClockSpeed"]) if c.get("MaxClockSpeed") else pow_max_mhz
     return {
         "model": (c.get("Name") or "").strip() or None,
         "vendor": (c.get("Manufacturer") or "").strip() or None,
@@ -133,8 +259,12 @@ def cpu_info(runner, args: Dict[str, Any]) -> Dict[str, Any]:
         "physical_cores": phys,
         "logical_cpus": logical,
         "threads_per_core": tpc,
-        "max_mhz": int(c["MaxClockSpeed"]) if c.get("MaxClockSpeed") else None,
+        "usage_percent": usage_pct,
+        "per_core_usage": per_core,
+        "current_mhz": cur_mhz,
+        "max_mhz": max_mhz,
         "min_mhz": None,
+        "temperature_c": _cpu_temp_c(runner),
         "l2_cache": _kb_human(c.get("L2CacheSize")),
         "l3_cache": _kb_human(c.get("L3CacheSize")),
         "virtualization": "Enabled" if c.get("VirtualizationFirmwareEnabled") else None,
