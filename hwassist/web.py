@@ -38,7 +38,7 @@ from .backends import OfflineBackend
 from .cli import build_agent
 from .executor import FixtureRunner, LiveRunner, make_live_runner
 from .fixtures import SAMPLE_LAPTOP
-from .insights import analyze_hardware
+from .insights import analyze_hardware, compute_health_score
 from .tools import TOOLS, execute_tool
 
 log = logging.getLogger("hwassist.web")
@@ -244,7 +244,14 @@ def hardware(request: Request, source: SourceId = "live", fresh: bool = False):
     with _lock:
         ag = _OVERVIEW.get(source) or _OVERVIEW.setdefault(source, Agent(make_runner(source), OfflineBackend(), fallback=None))
     tools_out = ag.overview(fresh=fresh)
-    return {"source": source, "label": SOURCES[source]["label"], "generated_at": int(time.time()), "tools": tools_out, "insights": analyze_hardware(tools_out)}
+    return {
+        "source": source,
+        "label": SOURCES[source]["label"],
+        "generated_at": int(time.time()),
+        "tools": tools_out,
+        "insights": analyze_hardware(tools_out),
+        "health_score": compute_health_score(tools_out),
+    }
 
 
 @app.get("/api/alerts")
@@ -254,7 +261,8 @@ def alerts(request: Request, source: SourceId = "live"):
         raise HTTPException(403, f"Live hardware detection is unavailable here ({SOURCES[source]['reason']}). Choose the sample laptop.")
     with _lock:
         ag = _OVERVIEW.get(source) or _OVERVIEW.setdefault(source, Agent(make_runner(source), OfflineBackend(), fallback=None))
-    return {"source": source, "generated_at": int(time.time()), **analyze_hardware(ag.overview())}
+    tools_out = ag.overview()
+    return {"source": source, "generated_at": int(time.time()), **analyze_hardware(tools_out), "health_score": compute_health_score(tools_out)}
 
 
 @app.get("/api/cpu")

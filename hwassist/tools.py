@@ -349,6 +349,32 @@ def battery_info(runner, args):
     return {"battery_present": True, "batteries": out}
 
 
+def health_score_info(runner, _args: Dict[str, Any]) -> Dict[str, Any]:
+    """Compute the Hardware Health Score (0-100) from the current runner's hardware metrics."""
+    from .insights import compute_health_score
+
+    def _safe(fn):
+        try:
+            return {"ok": True, "data": _clean(fn(runner, {}))}
+        except ToolError as e:
+            return {"ok": False, "error": str(e), "hint": e.hint}
+        except PermissionNeeded as e:
+            return {"ok": False, "error": str(e)}
+        except (ToolUnavailable, ExecutionFailed) as e:
+            return {"ok": False, "error": str(e)}
+        except Exception as e:
+            return {"ok": False, "error": type(e).__name__}
+
+    snapshot = {
+        "get_cpu_info": _safe(cpu_info),
+        "get_memory_info": _safe(memory_info),
+        "get_storage_info": _safe(storage_info),
+        "get_gpu_info": _safe(gpu_info),
+        "get_battery_info": _safe(battery_info),
+    }
+    return compute_health_score(snapshot)
+
+
 _NONE = {"properties": {}}
 TOOLS: List[Tool] = [
     Tool("get_cpu_info", "CPU model, physical cores, logical CPUs/threads, live usage %, per-core usage, current/min/max clock speeds, temperature (if exposed), caches, architecture.", _NONE, cpu_info, 2),
@@ -363,6 +389,7 @@ TOOLS: List[Tool] = [
     Tool("get_network_hardware", "Wi-Fi and Ethernet adapters (hardware models).", _NONE, network_info, 3600),
     Tool("get_system_info", "Laptop vendor/model, BIOS version/date, OS and kernel version.", _NONE, system_info, 3600),
     Tool("get_battery_info", "Battery charge, charging status, cycle count, design/full charge capacity (mWh), health percentage and wear level.", _NONE, battery_info, 20),
+    Tool("get_health_score", "Overall Hardware Health Score (0-100), category (Excellent/Good/Fair/Needs Attention), per-component breakdown, positive/negative factors, and unmeasured metric limitations.", _NONE, health_score_info, 10),
 ]
 TOOL_MAP = {t.name: t for t in TOOLS}
 

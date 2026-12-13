@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
 from .guard import HELP
-from .insights import analyze_hardware
+from .insights import analyze_hardware, format_health_score_text
 from .tools import TOOLS
 
 
@@ -197,6 +197,7 @@ _TOPICS = [
     ("get_system_info", r"\b(model|bios|distro|kernel|linux|windows|os|manufacturer|vendor|machine|laptop)\b"),
 ]
 _OVERVIEW = r"\b(specs?|overview|everything|summary|summari[sz]e|all hardware)\b"
+_HEALTH_Q = re.compile(r"\b(health\s*score|hardware\s*health|system\s*health|overall\s*health|needs?\s*attention|improve\b.*\bhealth|score\s*(is\s*)?(low|high|bad|good))\b", re.I)
 _ALERT_Q = re.compile(r"\b(alerts?|warnings?|recommendations?|insights?|health check|issues?|problems?|recommend)\b", re.I)
 _ALERT_TOOLS = ["get_cpu_info", "get_memory_info", "get_storage_info", "get_battery_info", "get_gpu_info"]
 _FOLLOWUP = re.compile(r"\b(it|its|that|those|them|this|these|also|more|again|details?|else|further)\b|^\s*(and|what about|how about)\b", re.I)
@@ -387,6 +388,8 @@ _RENDER = {"get_cpu_info": ("the CPU", _r_cpu), "get_memory_info": ("memory deta
 def route_topics(text: str) -> List[str]:
     """Which tools does this question obviously need? (used to force tool use with Gemini)"""
     low = text.lower()
+    if _HEALTH_Q.search(low):
+        return ["get_health_score"]
     if _ALERT_Q.search(low):
         return list(_ALERT_TOOLS)
     if re.search(_OVERVIEW, low):
@@ -412,7 +415,10 @@ class OfflineBackend:
     def start_turn(self, text: str, force_tools=None) -> Reply:
         low = self._q = text.lower()
         self._mode = ""
-        if _ALERT_Q.search(low):
+        if _HEALTH_Q.search(low):
+            self._mode = "health_score"
+            calls = [("get_health_score", {})]
+        elif _ALERT_Q.search(low):
             self._mode = "alerts"
             calls = [(n, {}) for n in _ALERT_TOOLS]
         elif re.search(_OVERVIEW, low):
@@ -432,6 +438,11 @@ class OfflineBackend:
         return Reply(tool_calls=calls)
 
     def submit_tool_results(self, results):
+        if self._mode == "health_score":
+            r = results[0][1] if results else {}
+            if not r.get("ok"):
+                return Reply(text=_fail("the hardware health score", r))
+            return Reply(text=format_health_score_text(r["data"]))
         if self._mode == "alerts":
             ins = analyze_hardware(dict(results))
             if not ins["alerts"]:

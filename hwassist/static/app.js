@@ -290,6 +290,43 @@
     return card;
   }
 
+  function buildHealthScoreCard(hs) {
+    const askBtn = el("button", { type: "button", class: "ask", text: "Ask", "aria-label": "Ask about hardware health score" });
+    askBtn.onclick = () => { switchTab("chat"); ask("Why is my hardware health score what it is, and which component needs attention?"); };
+    const card = el("div", { class: "card", id: "health-score-card" },
+      el("div", { class: "card-head" }, icon("battery"), el("h3", { text: "Hardware Health Score" }), askBtn));
+    if (!hs || !hs.sufficient_data || hs.score == null) {
+      card.append(
+        el("div", { class: "health-head" },
+          el("span", { class: "health-num", text: "—" }),
+          el("span", { class: "sev warning", text: (hs && hs.category) || "Insufficient Data" })),
+        el("p", { class: "insight-msg", text: (hs && hs.summary) || "Insufficient hardware metrics available." })
+      );
+      return card;
+    }
+    const cls = hs.score >= 75 ? "healthy" : (hs.score >= 55 ? "warning" : "critical");
+    const meterCls = hs.score < 55 ? "meter hot" : "meter";
+    const bar = el("i"); bar.style.width = `${Math.max(4, Math.min(100, hs.score))}%`;
+    card.append(
+      el("div", { class: "health-head" },
+        el("span", { class: "health-num", text: `${hs.score}/100` }),
+        el("span", { class: `sev ${cls}`, text: hs.category })),
+      el("div", { class: meterCls }, bar)
+    );
+    const factors = [];
+    (hs.negative_factors || []).slice(0, 2).forEach((f) => factors.push(["−", f, "bad"]));
+    (hs.positive_factors || []).slice(0, 2).forEach((f) => factors.push(["+", f, "ok"]));
+    if (factors.length) {
+      const list = el("div", { class: "health-factors" });
+      factors.forEach(([mark, txt, tone]) => list.append(el("p", { class: `insight-msg ${tone}`, text: `${mark} ${txt}` })));
+      card.append(list);
+    }
+    if (hs.limitations && hs.limitations.length) {
+      card.append(el("p", { class: "insight-msg", text: `Unmeasured: ${hs.limitations.slice(0, 2).join("; ")}` }));
+    }
+    return card;
+  }
+
   function buildInsightsCard(ins) {
     const askBtn = el("button", { type: "button", class: "ask", text: "Ask", "aria-label": "Ask about hardware alerts" });
     askBtn.onclick = () => { switchTab("chat"); ask("What hardware alerts or recommendations do I have?"); };
@@ -376,6 +413,7 @@
     const body = $("hw-body"); body.replaceChildren();
     state.lastHardware = payload;
     if ($("hw-actions")) $("hw-actions").hidden = false;
+    if (payload.health_score) body.append(buildHealthScoreCard(payload.health_score));
     if (payload.insights) body.append(buildInsightsCard(payload.insights));
     const cpuR = payload.tools && payload.tools.get_cpu_info;
     if (cpuR && cpuR.ok && cpuR.data && cpuR.data.usage_percent != null) {

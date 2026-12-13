@@ -74,7 +74,7 @@ Other options: `--demo` (recorded sample laptop), `--backend offline`, `--trace`
 
 Design: a warm editorial look (paper background, navy ink, orange accents) with a **Source** card showing the active hardware readings and a dark **Conversation** card. Fonts (Instrument Sans / Instrument Serif, SIL OFL) are self-hosted, so the page makes no external requests.
 
-- **Source card**: shows the environment badge (`LIVE HOST`, `DOCKER VM`, `WSL`, `SAMPLE DATA`, or `HOSTED DEMO`), detected OS and machine model, **Copy Specs** action, **Smart Insights** alerts/recommendations, and spec-sheet cards for system, CPU (with live-updating usage chart), memory (installed/used/available meter and slots), storage (physical disks, partitions, and low-space warnings), graphics, network, and battery (charge meter, health, and wear level). Each card has an **Ask** button that sends a matching question.
+- **Source card**: shows the environment badge (`LIVE HOST`, `DOCKER VM`, `WSL`, `SAMPLE DATA`, or `HOSTED DEMO`), detected OS and machine model, **Copy Specs** action, **Hardware Health Score** (0–100 score, category, positive/negative factors, and unmeasured sensor notes), **Smart Insights** alerts/recommendations, and spec-sheet cards for system, CPU (with live-updating usage chart), memory (installed/used/available meter and slots), storage (physical disks, partitions, and low-space warnings), graphics, network, and battery (charge meter, health, and wear level). Each card has an **Ask** button that sends a matching question.
 - **Chat**: follow-ups work; each answer includes a bottom-right copy icon button. Enter sends, Shift+Enter adds a line, ↑ recalls earlier questions, `/` focuses the box.
 - **Data source** (top right, with a **Read hardware** button that refreshes on demand and smooth-scrolls to the conversation): *This laptop (live)* · *Sample ThinkPad (recorded data)*.
 - **Response Mode**: *AI Assistant (Automatic)* (Gemini function calling with automatic offline fallback) · *Offline Mode* (answers locally using detected hardware data).
@@ -85,9 +85,9 @@ Design: a warm editorial look (paper background, navy ink, orange accents) with 
 | Method & path | Purpose |
 |---|---|
 | `GET /api/status` | version, environment mode, sources (with availability reason), engines, privacy statement |
-| `GET /api/hardware?source=&fresh=` | every tool's result plus `insights` for the dashboard (refresh is throttled) |
+| `GET /api/hardware?source=&fresh=` | every tool's result plus `insights` and `health_score` for the dashboard (refresh is throttled) |
 | `GET /api/cpu?source=` | lightweight live CPU metrics and recent usage history for the dashboard chart |
-| `GET /api/alerts?source=` | smart hardware alerts and recommendations |
+| `GET /api/alerts?source=` | smart hardware alerts, recommendations, and `health_score` |
 | `GET /api/tools` | the allow-listed read-only tools |
 | `POST /api/chat` `{message, session_id?, source?, engine?}` | answer, `engine`, `note`, `elapsed_ms`, `tools[]` trace |
 | `POST /api/reset` `{session_id}` | forget a conversation |
@@ -136,7 +136,7 @@ Missing utilities or unsupported hardware sensors produce an explicit unavailabl
 ```bash
 pip install -r requirements-dev.txt
 python -m pytest -q                                       # Linux: 184 passed, 3 skipped (in python:3.12-slim Docker)
-python -m pytest -q --ignore=tests/test_live_runner.py    # Windows: 176 passed
+python -m pytest -q --ignore=tests/test_live_runner.py    # Windows: 180 passed
 bash tests/e2e/run_e2e.sh                                 # 26 jsdom tests + 15 tests in real headless Chrome, against the real server
 python -m hwassist --selftest                             # real tools on this machine + real Gemini round trip (needs GEMINI_API_KEY)
 ```

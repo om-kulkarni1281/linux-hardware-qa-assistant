@@ -124,6 +124,11 @@ h1 em{font-family:var(--serif);font-style:italic;font-weight:400;color:var(--rus
 .sev.info{border-color:var(--accent);color:var(--rust)}
 .sev.healthy{border-color:var(--ok);color:var(--ok)}
 .insight-msg{font-size:.79rem;color:var(--mute);margin-top:2px;line-height:1.4}
+.health-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px}
+.health-num{font-size:1.35rem;font-weight:600;letter-spacing:-.03em;font-family:var(--mono)}
+.health-factors{margin-top:4px}
+.insight-msg.bad{color:var(--bad)}
+.insight-msg.ok{color:var(--ok)}
 .skeleton{height:70px;border-radius:16px;margin-top:10px;background:linear-gradient(90deg,var(--surface),var(--panel-line),var(--surface));background-size:200% 100%;animation:sheen 1.4s infinite linear}
 @keyframes sheen{to{background-position:-200% 0}}
 

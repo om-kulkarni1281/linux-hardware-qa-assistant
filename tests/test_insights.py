@@ -68,3 +68,92 @@ def test_alerts_endpoint_and_offline_chat():
     ag = Agent(FixtureRunner(SAMPLE_LAPTOP, privileged=True), OfflineBackend())
     ans = ag.ask("What hardware alerts or recommendations do I have?")
     assert ans.backend == "offline" and "battery" in ans.text.lower()
+
+
+def test_health_score_healthy_system():
+    from hwassist.insights import compute_health_score
+
+    tools = {
+        "get_cpu_info": {"ok": True, "data": {"usage_percent": 18.0, "temperature_c": 48.0}},
+        "get_memory_info": {"ok": True, "data": {"usage": {"used_percent": 42, "total_bytes": 16 * 1024**3, "available_human": "9.3 GB"}}},
+        "get_storage_info": {"ok": True, "data": {"disks": [{"name": "nvme0n1", "health_status": "Healthy", "partitions": [{"name": "C:", "used_percent": 50, "free_bytes": 250 * 1024**3, "free_human": "250 GB"}]}]}},
+        "get_gpu_info": {"ok": True, "data": {"nvidia": [{"name": "RTX 4060", "usage_percent": 12, "temperature_c": 45}]}},
+        "get_battery_info": {"ok": True, "data": {"battery_present": True, "batteries": [{"name": "BAT0", "health_percent_of_design_capacity": 96}]}},
+    }
+    hs = compute_health_score(tools)
+    assert hs["sufficient_data"] is True
+    assert hs["score"] >= 95
+    assert hs["category"] == "Excellent"
+    assert hs["negative_factors"] == []
+    assert hs["positive_factors"]
+
+
+def test_health_score_high_ram_and_low_storage_and_battery():
+    from hwassist.insights import compute_health_score
+
+    # High RAM usage
+    ram_hs = compute_health_score({
+        "get_cpu_info": {"ok": True, "data": {"usage_percent": 20.0}},
+        "get_memory_info": {"ok": True, "data": {"usage": {"used_percent": 95, "total_bytes": 16 * 1024**3, "available_human": "0.8 GB"}}},
+    })
+    assert ram_hs["components"]["ram"]["score"] < 50
+    assert any("memory pressure" in f.lower() for f in ram_hs["negative_factors"])
+
+    # Low storage space
+    st_hs = compute_health_score({
+        "get_cpu_info": {"ok": True, "data": {"usage_percent": 20.0}},
+        "get_storage_info": {"ok": True, "data": {"disks": [{"name": "disk0", "partitions": [{"name": "C:", "used_percent": 97, "free_bytes": 5 * 1024**3, "free_human": "5.0 GB"}]}]}},
+    })
+    assert st_hs["components"]["storage"]["score"] <= 30
+    assert any("low space" in f.lower() for f in st_hs["negative_factors"])
+
+    # Battery degradation
+    bat_hs = compute_health_score({
+        "get_cpu_info": {"ok": True, "data": {"usage_percent": 15.0}},
+        "get_battery_info": {"ok": True, "data": {"battery_present": True, "batteries": [{"name": "BAT0", "health_percent_of_design_capacity": 52}]}},
+    })
+    assert bat_hs["components"]["battery"]["score"] == 52
+    assert any("degraded battery" in f.lower() for f in bat_hs["negative_factors"])
+
+
+def test_health_score_missing_metrics_not_penalized_and_insufficient_data():
+    from hwassist.insights import compute_health_score
+
+    # Missing GPU sensors, missing CPU temperature, no battery -> still 100 from measured CPU/RAM
+    partial = compute_health_score({
+        "get_cpu_info": {"ok": True, "data": {"usage_percent": 15.0, "temperature_c": None}},
+        "get_memory_info": {"ok": True, "data": {"usage": {"used_percent": 40, "total_bytes": 16 * 1024**3, "available_human": "9.6 GB"}}},
+        "get_gpu_info": {"ok": True, "data": {"adapters": [{"vendor": "Intel", "model": "UHD 620"}]}},
+        "get_battery_info": {"ok": True, "data": {"battery_present": False, "batteries": []}},
+    })
+    assert partial["sufficient_data"] is True
+    assert partial["score"] == 100
+    assert partial["components"]["gpu"]["measured"] is False
+    assert partial["components"]["battery"]["measured"] is False
+    assert any("temperature" in l.lower() for l in partial["limitations"])
+
+    # Insufficient data (< 0.30 active weight) -> score is None
+    empty = compute_health_score({})
+    assert empty["sufficient_data"] is False
+    assert empty["score"] is None
+    assert empty["category"] == "Insufficient Data"
+
+
+def test_health_score_ai_routing_offline_and_api():
+    from hwassist.backends import route_topics
+
+    assert route_topics("Why is my hardware health score low?") == ["get_health_score"]
+    assert route_topics("Which component needs attention?") == ["get_health_score"]
+    assert route_topics("How can I improve my system health?") == ["get_health_score"]
+
+    ag = Agent(FixtureRunner(SAMPLE_LAPTOP, privileged=True), OfflineBackend())
+    ans = ag.ask("Why is my hardware health score low?")
+    assert ans.backend == "offline"
+    assert "/100" in ans.text
+    assert any(t.tool == "get_health_score" and t.ok for t in ans.trace)
+
+    c = TestClient(web.app)
+    hw = c.get("/api/hardware", params={"source": "demo"}).json()
+    assert "health_score" in hw and isinstance(hw["health_score"]["score"], int)
+    al = c.get("/api/alerts", params={"source": "demo"}).json()
+    assert "health_score" in al and al["health_score"]["score"] == hw["health_score"]["score"]
