@@ -205,7 +205,7 @@
       noteEl.textContent = state.status.environment_note;
       noteEl.hidden = false;
     } else if (!isLive) {
-      noteEl.textContent = "Sample ThinkPad data — not your physical machine.";
+      noteEl.textContent = "Showing recorded sample ThinkPad data — not your physical laptop.";
       noteEl.hidden = false;
     } else {
       noteEl.hidden = true;
@@ -225,7 +225,7 @@
       const retry = el("button", { type: "button", class: "ghost", text: "Try again" }); retry.onclick = () => loadHardware(true);
       $("hw-body").replaceChildren(el("p", { class: "muted", text: e.message }), retry); $("hw-time").textContent = "";
       $("hw-label").textContent = "Couldn't read hardware";
-    } finally { btn.disabled = false; btn.textContent = "Refresh"; }
+    } finally { btn.disabled = false; btn.textContent = "Read hardware"; }
   }
 
   /* ---------- setup & controls ---------- */
@@ -236,9 +236,8 @@
     const kind = state.source === "live" ? (s.in_docker ? "Live (Docker VM)" : "Live hardware") : "Sample data";
     $("subtitle").textContent = `Ready · ${kind}: ${src ? src.label : ""} · ${eng === "gemini" ? `Gemini (${s.model})` : "offline engine"}`;
     $("subtitle").dataset.state = "ok"; updateDemoLink();
-    $("privacy").textContent = state.engine === "offline" || !s.gemini_configured
-      ? "Read-only · Offline: everything stays on this machine."
-      : "Read-only · Enter to send · Shift+Enter for newline.";
+    $("privacy").textContent = state.engine === "offline" ? "Offline only: nothing leaves this machine. Read-only: the assistant can look at your hardware, never change it."
+      : `${s.privacy} Read-only: it can look at your hardware, never change it.`;
   }
   /* one link flips between the sample laptop and real readings; hidden when there is nothing to flip to */
   function updateDemoLink() {
@@ -299,11 +298,6 @@
   $("new-chat").addEventListener("click", () => newChat());
   $("use-demo").addEventListener("click", () => { const t = $("use-demo").dataset.target; if (state.busy || !t) return; $("source").value = t; $("source").dispatchEvent(new Event("change")); });
   $("refresh").addEventListener("click", () => loadHardware(true));
-  if ($("toggle-hw")) $("toggle-hw").addEventListener("click", () => {
-    const collapsed = document.body.dataset.sidebar === "collapsed";
-    document.body.dataset.sidebar = collapsed ? "open" : "collapsed";
-    $("toggle-hw").setAttribute("aria-expanded", String(collapsed));
-  });
   document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("click", () => switchTab(b.dataset.tab)));
   window.addEventListener("offline", () => banner("You're offline. Messages will fail until the connection is back.", null, "net"));
   window.addEventListener("online", () => clearBanner("net"));
