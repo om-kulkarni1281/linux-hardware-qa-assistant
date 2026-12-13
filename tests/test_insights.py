@@ -157,3 +157,49 @@ def test_health_score_ai_routing_offline_and_api():
     assert "health_score" in hw and isinstance(hw["health_score"]["score"], int)
     al = c.get("/api/alerts", params={"source": "demo"}).json()
     assert "health_score" in al and al["health_score"]["score"] == hw["health_score"]["score"]
+
+
+def test_root_cause_single_and_correlated_issues():
+    from hwassist.insights import analyze_root_causes
+
+    # High CPU + normal temp (conflicting thermal hypothesis ruled out)
+    cpu_rca = analyze_root_causes({
+        "get_cpu_info": {"ok": True, "data": {"usage_percent": 96.0, "temperature_c": 55.0}},
+        "get_memory_info": {"ok": True, "data": {"usage": {"used_percent": 40, "total_bytes": 16 * 1024**3, "available_human": "9.6 GB"}}},
+    })
+    assert cpu_rca["status"] == "issues_found"
+    assert cpu_rca["primary_issue"]["id"] == "cpu_saturation"
+    assert any("normal" in m.lower() for m in cpu_rca["primary_issue"]["metrics"])
+
+    # Simultaneous High RAM + Low Storage -> correlated paging/swap thrashing
+    corr_rca = analyze_root_causes({
+        "get_cpu_info": {"ok": True, "data": {"usage_percent": 30.0}},
+        "get_memory_info": {"ok": True, "data": {"usage": {"used_percent": 93, "total_bytes": 16 * 1024**3, "available_human": "1.1 GB"}}},
+        "get_storage_info": {"ok": True, "data": {"disks": [{"name": "disk0", "partitions": [{"name": "C:", "used_percent": 97, "free_bytes": 4 * 1024**3, "free_human": "4.0 GB", "size_human": "256 GB"}]}]}},
+    })
+    assert corr_rca["primary_issue"]["id"] == "ram_storage_paging"
+    assert corr_rca["primary_issue"]["severity"] == "High"
+    assert corr_rca["correlations"]
+    assert len(corr_rca["causes"]) >= 2
+
+
+def test_root_cause_insufficient_missing_and_ai_modes():
+    from hwassist.backends import route_topics
+    from hwassist.insights import analyze_root_causes
+
+    insuff = analyze_root_causes({})
+    assert insuff["status"] == "insufficient_data" and insuff["primary_issue"] is None
+
+    assert route_topics("Why is my laptop slow?") == ["get_root_cause_analysis"]
+    assert route_topics("Run a root cause analysis") == ["get_root_cause_analysis"]
+
+    ag = Agent(FixtureRunner(SAMPLE_LAPTOP, privileged=True), OfflineBackend())
+    ans = ag.ask("Why is my laptop slow?")
+    assert ans.backend == "offline"
+    assert any(t.tool == "get_root_cause_analysis" and t.ok for t in ans.trace)
+
+    c = TestClient(web.app)
+    hw = c.get("/api/hardware", params={"source": "demo"}).json()
+    assert "root_cause" in hw and hw["root_cause"]["status"] == "issues_found"
+    al = c.get("/api/alerts", params={"source": "demo"}).json()
+    assert "root_cause" in al

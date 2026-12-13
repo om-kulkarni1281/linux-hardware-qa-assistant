@@ -38,7 +38,7 @@ from .backends import OfflineBackend
 from .cli import build_agent
 from .executor import FixtureRunner, LiveRunner, make_live_runner
 from .fixtures import SAMPLE_LAPTOP
-from .insights import analyze_hardware, compute_health_score
+from .insights import analyze_hardware, analyze_root_causes, compute_health_score
 from .tools import TOOLS, execute_tool
 
 log = logging.getLogger("hwassist.web")
@@ -251,6 +251,7 @@ def hardware(request: Request, source: SourceId = "live", fresh: bool = False):
         "tools": tools_out,
         "insights": analyze_hardware(tools_out),
         "health_score": compute_health_score(tools_out),
+        "root_cause": analyze_root_causes(tools_out),
     }
 
 
@@ -262,7 +263,13 @@ def alerts(request: Request, source: SourceId = "live"):
     with _lock:
         ag = _OVERVIEW.get(source) or _OVERVIEW.setdefault(source, Agent(make_runner(source), OfflineBackend(), fallback=None))
     tools_out = ag.overview()
-    return {"source": source, "generated_at": int(time.time()), **analyze_hardware(tools_out), "health_score": compute_health_score(tools_out)}
+    return {
+        "source": source,
+        "generated_at": int(time.time()),
+        **analyze_hardware(tools_out),
+        "health_score": compute_health_score(tools_out),
+        "root_cause": analyze_root_causes(tools_out),
+    }
 
 
 @app.get("/api/cpu")

@@ -541,3 +541,309 @@ def format_health_score_text(hs: Dict[str, Any]) -> str:
     if hs.get("limitations"):
         lines.append("Unmeasured (not penalized): " + "; ".join(hs["limitations"]) + ".")
     return " ".join(lines)
+
+
+_RCA_SEV_RANK = {"High": 0, "Medium": 1, "Low": 2}
+
+
+def analyze_root_causes(tools: Dict[str, dict], thresholds: Optional[Dict[str, float]] = None) -> Dict[str, Any]:
+    """Identify hardware bottlenecks, correlate metrics, and explain likely root causes."""
+    cfg = {**DEFAULT_THRESHOLDS, **(thresholds or {})}
+    causes: List[Dict[str, Any]] = []
+    limitations: List[str] = []
+    measured_categories = 0
+
+    # Extract CPU
+    cpu_r = tools.get("get_cpu_info") or {}
+    cpu_u = cpu_t = cpu_cur = cpu_max = None
+    if cpu_r.get("ok") and isinstance(cpu_r.get("data"), dict):
+        cd = cpu_r["data"]
+        cpu_u = cd.get("usage_percent")
+        cpu_t = cd.get("temperature_c")
+        cpu_cur = cd.get("current_mhz")
+        cpu_max = cd.get("max_mhz")
+        if cpu_u is not None or cpu_t is not None:
+            measured_categories += 1
+        if cpu_t is None:
+            limitations.append("CPU temperature sensor not exposed")
+    else:
+        limitations.append("CPU metrics unavailable")
+
+    # Extract RAM
+    mem_r = tools.get("get_memory_info") or {}
+    ram_pct = ram_avail_gb = None
+    ram_avail_h = None
+    ram_up: Dict[str, Any] = {}
+    if mem_r.get("ok") and isinstance(mem_r.get("data"), dict):
+        mu = mem_r["data"].get("usage") or {}
+        ram_up = mem_r["data"].get("upgrade") or {}
+        ram_pct = mu.get("used_percent")
+        ram_avail_h = mu.get("available_human")
+        if mu.get("total_bytes") and ram_pct is not None:
+            ram_avail_gb = round(_gib(mu["total_bytes"]) * (100 - ram_pct) / 100, 1)
+            measured_categories += 1
+    else:
+        limitations.append("Memory metrics unavailable")
+
+    # Extract Storage
+    st_r = tools.get("get_storage_info") or {}
+    low_parts: List[Dict[str, Any]] = []
+    bad_disks: List[Dict[str, Any]] = []
+    if st_r.get("ok") and isinstance(st_r.get("data"), dict):
+        saw_part = False
+        for disk in st_r["data"].get("disks", []):
+            hs = (disk.get("health_status") or "").strip()
+            if hs and hs.lower() != "healthy":
+                bad_disks.append({"name": disk.get("name"), "status": hs, "model": disk.get("model")})
+            for p in disk.get("partitions", []):
+                pct = p.get("used_percent")
+                fgb = _gib(p.get("free_bytes"))
+                if pct is None and fgb is None:
+                    continue
+                saw_part = True
+                is_crit = (pct is not None and pct >= cfg["disk_usage_crit"]) or (
+                    fgb is not None and fgb < cfg["disk_free_crit_gb"] and (pct or 0) >= cfg["disk_usage_warn"]
+                )
+                is_warn = not is_crit and (pct is not None and pct >= cfg["disk_usage_warn"])
+                if is_crit or is_warn:
+                    low_parts.append({
+                        "name": p.get("name") or p.get("mountpoint") or "partition",
+                        "pct": pct, "free_human": p.get("free_human", "?"), "size_human": p.get("size_human", "?"),
+                        "crit": is_crit,
+                    })
+        if saw_part or bad_disks:
+            measured_categories += 1
+    else:
+        limitations.append("Storage metrics unavailable")
+
+    # Extract GPU
+    gpu_r = tools.get("get_gpu_info") or {}
+    gpu_hot: Optional[Dict[str, Any]] = None
+    gpu_busy: Optional[Dict[str, Any]] = None
+    gpu_vram_low: Optional[Dict[str, Any]] = None
+    if gpu_r.get("ok") and isinstance(gpu_r.get("data"), dict):
+        nv = gpu_r["data"].get("nvidia")
+        if isinstance(nv, list) and nv:
+            measured_categories += 1
+            for idx, n in enumerate(nv):
+                gname = n.get("name") or f"NVIDIA {idx}"
+                gu, gt = n.get("usage_percent"), n.get("temperature_c")
+                if gt is not None and gt >= cfg["gpu_temp_warn"]:
+                    gpu_hot = {"name": gname, "temp": gt, "crit": gt >= cfg["gpu_temp_crit"]}
+                if gu is not None and gu >= cfg["gpu_usage_warn"]:
+                    gpu_busy = {"name": gname, "usage": gu, "crit": gu >= cfg["gpu_usage_crit"]}
+                vt, vf = _mib_num(n.get("vram")), _mib_num(n.get("vram_free"))
+                if vt and vf is not None and vt > 0 and (vf / vt) < 0.15:
+                    gpu_vram_low = {"name": gname, "free": n.get("vram_free"), "total": n.get("vram")}
+        else:
+            limitations.append("GPU runtime usage/temperature not exposed by this adapter")
+
+    # Extract Battery
+    bat_r = tools.get("get_battery_info") or {}
+    bat_deg: Optional[Dict[str, Any]] = None
+    if bat_r.get("ok") and isinstance(bat_r.get("data"), dict) and bat_r["data"].get("battery_present"):
+        for b in bat_r["data"].get("batteries", []):
+            h = b.get("health_percent_of_design_capacity")
+            if h is not None:
+                measured_categories += 1
+                if h < cfg["battery_health_warn"]:
+                    bat_deg = {"name": b.get("name") or "BAT", "health": h, "crit": h < cfg["battery_health_crit"]}
+
+    if measured_categories < 2:
+        return {
+            "status": "insufficient_data",
+            "summary": "Insufficient hardware metrics available to perform reliable root cause analysis.",
+            "primary_issue": None,
+            "causes": [],
+            "correlations": [],
+            "limitations": limitations,
+        }
+
+    correlations: List[str] = []
+
+    # Correlation 1: High RAM + Low Storage -> Paging / Swap Thrashing
+    ram_high = ram_pct is not None and (ram_pct >= cfg["ram_usage_warn"] or (ram_avail_gb is not None and ram_avail_gb < cfg["ram_avail_low_gb"]))
+    if ram_high and low_parts:
+        lp = low_parts[0]
+        correlations.append(
+            f"Memory pressure ({ram_pct}% RAM used) combined with low space on {lp['name']} ({lp['free_human']} free) can severely slow down virtual-memory paging."
+        )
+        causes.append({
+            "id": "ram_storage_paging",
+            "problem": "Combined memory pressure and low disk space",
+            "likely_cause": "Active workloads are exhausting physical RAM while the drive has minimal free space for pagefile/swap and OS temporary files.",
+            "metrics": [f"RAM: {ram_pct}% used ({ram_avail_h or '?'} free)", f"Storage {lp['name']}: {lp['free_human']} free ({lp['pct']}% used)"],
+            "severity": "High",
+            "confidence": "High",
+            "confirmed": [f"RAM is {ram_pct}% used", f"{lp['name']} has only {lp['free_human']} free"],
+            "possible": ["Windows/Linux pagefile expansion or browser tab memory spikes causing disk thrashing"],
+            "recommendations": [
+                f"Free space on {lp['name']} immediately (clear temp files, installers, or move large media).",
+                "Close memory-heavy browser tabs or background applications.",
+            ],
+        })
+
+    # Correlation 2: Thermal throttling (CPU/GPU temp + load/clock)
+    if cpu_t is not None and cpu_t >= cfg["cpu_temp_warn"]:
+        throttled = bool(cpu_cur and cpu_max and cpu_cur < cpu_max * 0.75 and cpu_u is not None and cpu_u >= 60)
+        sev = "High" if (cpu_t >= cfg["cpu_temp_crit"] or throttled) else "Medium"
+        conf = "High" if throttled or cpu_u is not None else "Medium"
+        corr_note = f"Elevated CPU temperature ({cpu_t} °C) alongside {cpu_u}% CPU load" if cpu_u is not None else f"Elevated CPU temperature ({cpu_t} °C)"
+        correlations.append(corr_note + (" with reduced clock speed." if throttled else "."))
+        causes.append({
+            "id": "cpu_thermal",
+            "problem": "High CPU temperature / thermal throttling risk",
+            "likely_cause": "Sustained CPU heat dissipation is approaching thermal limits, which can trigger clock throttling.",
+            "metrics": [f"CPU Temp: {cpu_t} °C"] + ([f"CPU Load: {cpu_u}%"] if cpu_u is not None else []),
+            "severity": sev,
+            "confidence": conf,
+            "confirmed": [f"CPU temperature is {cpu_t} °C"],
+            "possible": ["Restricted fan vents, dried thermal paste, or sustained heavy background tasks"],
+            "recommendations": ["Ensure laptop vents are unobstructed on a hard surface.", "Close sustained high-CPU background tasks."],
+        })
+
+    # Individual: Low Storage
+    if low_parts:
+        lp = sorted(low_parts, key=lambda x: (not x["crit"], -(x["pct"] or 0)))[0]
+        causes.append({
+            "id": f"storage_low_{lp['name']}",
+            "problem": f"Low free storage on {lp['name']}",
+            "likely_cause": f"Partition {lp['name']} is nearly full, leaving little room for OS updates, caches, and virtual memory.",
+            "metrics": [f"{lp['name']}: {lp['free_human']} free of {lp['size_human']} ({lp['pct']}% used)"],
+            "severity": "High" if lp["crit"] else "Medium",
+            "confidence": "High",
+            "confirmed": [f"{lp['name']} is {lp['pct']}% full with {lp['free_human']} remaining"],
+            "possible": ["Large downloads, temporary update caches, or accumulated app data"],
+            "recommendations": [f"Clear temporary files or move large files off {lp['name']} to keep at least 15–20% free."],
+        })
+
+    # Individual: Disk SMART health
+    if bad_disks:
+        bd = bad_disks[0]
+        causes.append({
+            "id": f"disk_smart_{bd['name']}",
+            "problem": f"Drive health warning on {bd['name']}",
+            "likely_cause": f"Drive {bd['name']} ({bd.get('model') or 'unknown'}) reported '{bd['status']}', indicating possible hardware wear or media errors.",
+            "metrics": [f"Disk {bd['name']} SMART: {bd['status']}"],
+            "severity": "High",
+            "confidence": "High",
+            "confirmed": [f"Drive reported status '{bd['status']}'"],
+            "possible": ["NAND wear, bad sectors, or controller errors"],
+            "recommendations": ["Back up critical files immediately and run vendor SMART diagnostics."],
+        })
+
+    # Individual: RAM Pressure
+    if ram_high and not low_parts:
+        sev = "High" if (ram_pct >= cfg["ram_usage_crit"]) else "Medium"
+        up_tip = (
+            f" You have {ram_up['free_slots']} free RAM slot (board max {ram_up.get('board_max_human')})."
+            if ram_up.get("can_add_ram_without_replacing") and ram_up.get("free_slots")
+            else ""
+        )
+        causes.append({
+            "id": "ram_pressure",
+            "problem": "High memory (RAM) usage",
+            "likely_cause": "Running applications and OS cache are consuming most physical RAM, increasing paging overhead.",
+            "metrics": [f"RAM: {ram_pct}% used ({ram_avail_h or '?'} free)"],
+            "severity": sev,
+            "confidence": "High",
+            "confirmed": [f"RAM usage is {ram_pct}% with {ram_avail_h or '?'} available"],
+            "possible": ["Multiple browser tabs, IDEs, or background services holding memory"],
+            "recommendations": ["Close unused memory-intensive apps or browser tabs." + up_tip],
+        })
+
+    # Individual: CPU Saturation
+    if cpu_u is not None and cpu_u >= cfg["cpu_usage_warn"]:
+        sev = "High" if cpu_u >= cfg["cpu_usage_crit"] else "Medium"
+        causes.append({
+            "id": "cpu_saturation",
+            "problem": "High CPU utilization",
+            "likely_cause": "One or more active workloads are saturating CPU threads, which can cause UI stutter and fan noise.",
+            "metrics": [f"CPU Usage: {cpu_u}%"] + ([f"CPU Temp: {cpu_t} °C (normal)"] if (cpu_t is not None and cpu_t < cfg["cpu_temp_warn"]) else []),
+            "severity": sev,
+            "confidence": "High",
+            "confirmed": [f"CPU load is {cpu_u}%"],
+            "possible": ["Heavy foreground tasks, indexing, or background updates (per-process list is not collected)"],
+            "recommendations": ["Check Task Manager / top to identify the specific process using CPU."],
+        })
+
+    # Individual: GPU Pressure
+    if gpu_hot or gpu_busy or gpu_vram_low:
+        g = gpu_hot or gpu_busy or gpu_vram_low
+        metrics_g = []
+        if gpu_busy:
+            metrics_g.append(f"GPU Usage ({gpu_busy['name']}): {gpu_busy['usage']}%")
+        if gpu_hot:
+            metrics_g.append(f"GPU Temp ({gpu_hot['name']}): {gpu_hot['temp']} °C")
+        if gpu_vram_low:
+            metrics_g.append(f"GPU VRAM ({gpu_vram_low['name']}): {gpu_vram_low['free']} free of {gpu_vram_low['total']}")
+        sev = "High" if ((gpu_hot and gpu_hot["crit"]) or (gpu_busy and gpu_busy["crit"])) else "Medium"
+        causes.append({
+            "id": "gpu_pressure",
+            "problem": "GPU resource or thermal pressure",
+            "likely_cause": "Graphics workloads are saturating GPU compute, VRAM, or thermal headroom.",
+            "metrics": metrics_g,
+            "severity": sev,
+            "confidence": "High",
+            "confirmed": metrics_g,
+            "possible": ["3D rendering, gaming, video encoding, or GPU-accelerated ML workloads"],
+            "recommendations": ["Close background GPU-accelerated apps or lower graphics/render settings."],
+        })
+
+    # Individual: Battery Degradation
+    if bat_deg:
+        causes.append({
+            "id": f"battery_wear_{bat_deg['name']}",
+            "problem": "Battery capacity degradation",
+            "likely_cause": "Battery full-charge capacity has degraded relative to factory design capacity, reducing unplugged runtime.",
+            "metrics": [f"Battery {bat_deg['name']}: {bat_deg['health']}% of design capacity"],
+            "severity": "High" if bat_deg["crit"] else "Medium",
+            "confidence": "High",
+            "confirmed": [f"Measured health is {bat_deg['health']}% of design capacity"],
+            "possible": ["Normal lithium-ion aging over charge cycles or heat exposure"],
+            "recommendations": ["Keep plugged in for heavy workloads; consider battery replacement if runtime is too short."],
+        })
+
+    causes.sort(key=lambda c: _RCA_SEV_RANK.get(c["severity"], 9))
+    if not causes:
+        return {
+            "status": "healthy",
+            "summary": "No hardware bottlenecks detected from current CPU, RAM, storage, GPU, or battery readings.",
+            "primary_issue": None,
+            "causes": [],
+            "correlations": correlations,
+            "limitations": limitations,
+        }
+
+    primary = causes[0]
+    return {
+        "status": "issues_found",
+        "summary": f"Primary issue ({primary['severity']} severity, {primary['confidence']} confidence): {primary['problem']}.",
+        "primary_issue": primary,
+        "causes": causes,
+        "correlations": correlations,
+        "limitations": limitations,
+    }
+
+
+def format_root_cause_text(rca: Dict[str, Any]) -> str:
+    """Render a deterministic, evidence-backed Root Cause Analysis summary for Offline Mode."""
+    if rca.get("status") == "insufficient_data":
+        lims = "; ".join(rca.get("limitations") or ["hardware metrics unavailable"])
+        return f"Root Cause Analysis: Insufficient data ({lims})."
+    if rca.get("status") == "healthy" or not rca.get("causes"):
+        base = rca.get("summary") or "No hardware bottlenecks detected."
+        if rca.get("limitations"):
+            base += " Limitations: " + "; ".join(rca["limitations"]) + "."
+        return base
+    parts = [rca["summary"]]
+    for c in rca["causes"][:3]:
+        parts.append(
+            f"[{c['severity']} / {c['confidence']} confidence] {c['problem']} ({', '.join(c['metrics'])}): "
+            f"{c['likely_cause']} Recommendation: {' '.join(c['recommendations'])}"
+        )
+    if rca.get("correlations"):
+        parts.append("Correlations: " + " ".join(rca["correlations"]))
+    if rca.get("limitations"):
+        parts.append("Unmeasured: " + "; ".join(rca["limitations"]) + ".")
+    return "\n".join(parts)

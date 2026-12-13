@@ -349,10 +349,8 @@ def battery_info(runner, args):
     return {"battery_present": True, "batteries": out}
 
 
-def health_score_info(runner, _args: Dict[str, Any]) -> Dict[str, Any]:
-    """Compute the Hardware Health Score (0-100) from the current runner's hardware metrics."""
-    from .insights import compute_health_score
-
+def _hardware_snapshot(runner) -> Dict[str, dict]:
+    """Collect the five core hardware categories once for score and root-cause tools."""
     def _safe(fn):
         try:
             return {"ok": True, "data": _clean(fn(runner, {}))}
@@ -365,14 +363,25 @@ def health_score_info(runner, _args: Dict[str, Any]) -> Dict[str, Any]:
         except Exception as e:
             return {"ok": False, "error": type(e).__name__}
 
-    snapshot = {
+    return {
         "get_cpu_info": _safe(cpu_info),
         "get_memory_info": _safe(memory_info),
         "get_storage_info": _safe(storage_info),
         "get_gpu_info": _safe(gpu_info),
         "get_battery_info": _safe(battery_info),
     }
-    return compute_health_score(snapshot)
+
+
+def health_score_info(runner, _args: Dict[str, Any]) -> Dict[str, Any]:
+    """Compute the Hardware Health Score (0-100) from the current runner's hardware metrics."""
+    from .insights import compute_health_score
+    return compute_health_score(_hardware_snapshot(runner))
+
+
+def root_cause_info(runner, _args: Dict[str, Any]) -> Dict[str, Any]:
+    """Run read-only Hardware Root Cause Analysis and metric correlation."""
+    from .insights import analyze_root_causes
+    return analyze_root_causes(_hardware_snapshot(runner))
 
 
 _NONE = {"properties": {}}
@@ -390,6 +399,7 @@ TOOLS: List[Tool] = [
     Tool("get_system_info", "Laptop vendor/model, BIOS version/date, OS and kernel version.", _NONE, system_info, 3600),
     Tool("get_battery_info", "Battery charge, charging status, cycle count, design/full charge capacity (mWh), health percentage and wear level.", _NONE, battery_info, 20),
     Tool("get_health_score", "Overall Hardware Health Score (0-100), category (Excellent/Good/Fair/Needs Attention), per-component breakdown, positive/negative factors, and unmeasured metric limitations.", _NONE, health_score_info, 10),
+    Tool("get_root_cause_analysis", "Correlated Hardware Root Cause Analysis: identifies bottlenecks (CPU, RAM, storage, GPU, battery, thermals), severity, confidence, confirmed vs possible causes, and recommendations.", _NONE, root_cause_info, 10),
 ]
 TOOL_MAP = {t.name: t for t in TOOLS}
 

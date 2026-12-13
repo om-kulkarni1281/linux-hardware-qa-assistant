@@ -327,6 +327,33 @@
     return card;
   }
 
+  function buildRootCauseCard(rca) {
+    const askBtn = el("button", { type: "button", class: "ask", text: "Ask", "aria-label": "Ask about root cause analysis" });
+    askBtn.onclick = () => { switchTab("chat"); ask("Why might my laptop be slow? Run a root cause analysis."); };
+    const card = el("div", { class: "card", id: "root-cause-card" },
+      el("div", { class: "card-head" }, icon("cpu"), el("h3", { text: "Root Cause Analysis" }), askBtn));
+    if (!rca || rca.status === "insufficient_data") {
+      card.append(el("div", { class: "insight" },
+        el("div", { class: "insight-top" }, el("span", { class: "sev warning", text: "INSUFFICIENT DATA" }), el("span", { text: (rca && rca.summary) || "Insufficient hardware metrics available." }))));
+      return card;
+    }
+    if (rca.status === "healthy" || !rca.primary_issue) {
+      card.append(el("div", { class: "insight" },
+        el("div", { class: "insight-top" }, el("span", { class: "sev healthy", text: "HEALTHY" }), el("span", { text: rca.summary || "No hardware bottlenecks detected." }))));
+      return card;
+    }
+    const p = rca.primary_issue;
+    const sevCls = p.severity === "High" ? "critical" : (p.severity === "Medium" ? "warning" : "info");
+    card.append(el("div", { class: "insight" },
+      el("div", { class: "insight-top" }, el("span", { class: `sev ${sevCls}`, text: `${p.severity} · ${p.confidence}` }), el("span", { text: p.problem })),
+      el("p", { class: "insight-msg", text: `${p.likely_cause} (${(p.metrics || []).join(", ")})` }),
+      p.recommendations && p.recommendations.length ? el("p", { class: "insight-msg", text: `Tip: ${p.recommendations[0]}` }) : null));
+    if (rca.correlations && rca.correlations.length) {
+      card.append(el("p", { class: "insight-msg", text: `Correlation: ${rca.correlations[0]}` }));
+    }
+    return card;
+  }
+
   function buildInsightsCard(ins) {
     const askBtn = el("button", { type: "button", class: "ask", text: "Ask", "aria-label": "Ask about hardware alerts" });
     askBtn.onclick = () => { switchTab("chat"); ask("What hardware alerts or recommendations do I have?"); };
@@ -415,6 +442,7 @@
     if ($("hw-actions")) $("hw-actions").hidden = false;
     if (payload.health_score) body.append(buildHealthScoreCard(payload.health_score));
     if (payload.insights) body.append(buildInsightsCard(payload.insights));
+    if (payload.root_cause) body.append(buildRootCauseCard(payload.root_cause));
     const cpuR = payload.tools && payload.tools.get_cpu_info;
     if (cpuR && cpuR.ok && cpuR.data && cpuR.data.usage_percent != null) {
       state.cpuHistory.push(cpuR.data.usage_percent);
