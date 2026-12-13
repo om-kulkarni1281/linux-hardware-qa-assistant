@@ -292,9 +292,16 @@ def _r_batt(d, q=""):
     if not d["battery_present"]:
         return d["note"]
     b = d["batteries"][0]
-    h = b["health_percent_of_design_capacity"]
+    h = b.get("health_percent_of_design_capacity")
+    w = b.get("wear_level_percent")
     cyc = f", {b['cycle_count']} charge cycles" if b.get("cycle_count") is not None else ""
-    return f"Battery is at {b['charge_percent']}% ({b['status']}){cyc}" + (f", holding about {h}% of its original capacity." if h else ".")
+    cap = ""
+    if b.get("full_charge_capacity_mwh") is not None and b.get("design_capacity_mwh") is not None:
+        cap = f" ({b['full_charge_capacity_mwh']:,} / {b['design_capacity_mwh']:,} mWh)"
+    elif b.get("full_charge_capacity_mwh") is not None:
+        cap = f" (full charge capacity {b['full_charge_capacity_mwh']:,} mWh; design capacity not exposed)"
+    hw = f", holding about {h}% of its original capacity{cap}" + (f" ({w}% wear)" if w is not None else "") if h is not None else f"{cap}; health vs design capacity is not available"
+    return f"Battery is at {b['charge_percent']}% ({b['status']}){cyc}{hw}."
 
 
 def _r_net(d, q=""):

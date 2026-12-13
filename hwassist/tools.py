@@ -254,10 +254,25 @@ def battery_info(runner, args):
             except ToolUnavailable:
                 return None
         num = lambda v: int(v) if v and v.isdigit() else None  # noqa: E731
-        full = num(rd("energy_full")) or num(rd("charge_full"))
-        design = num(rd("energy_full_design")) or num(rd("charge_full_design"))
-        out.append({"name": b, "charge_percent": num(rd("capacity")), "status": rd("status"), "technology": rd("technology"),
-                    "cycle_count": num(rd("cycle_count")), "health_percent_of_design_capacity": P.battery_health(full, design)})
+        e_full, e_design = num(rd("energy_full")), num(rd("energy_full_design"))
+        c_full, c_design = num(rd("charge_full")), num(rd("charge_full_design"))
+        full = e_full or c_full
+        design = e_design or c_design
+        design_mwh = round(e_design / 1000) if e_design and e_design > 0 else None
+        full_mwh = round(e_full / 1000) if e_full and e_full > 0 else None
+        health = P.battery_health(full, design)
+        out.append({
+            "name": b,
+            "manufacturer": rd("manufacturer"),
+            "charge_percent": num(rd("capacity")),
+            "status": rd("status"),
+            "technology": rd("technology"),
+            "cycle_count": num(rd("cycle_count")),
+            "design_capacity_mwh": design_mwh,
+            "full_charge_capacity_mwh": full_mwh,
+            "health_percent_of_design_capacity": health,
+            "wear_level_percent": P.battery_wear(health),
+        })
     return {"battery_present": True, "batteries": out}
 
 
@@ -274,7 +289,7 @@ TOOLS: List[Tool] = [
     Tool("get_gpu_info", "Graphics adapters (integrated and discrete) and NVIDIA VRAM/driver if available.", _NONE, gpu_info, 3600),
     Tool("get_network_hardware", "Wi-Fi and Ethernet adapters (hardware models).", _NONE, network_info, 3600),
     Tool("get_system_info", "Laptop vendor/model, BIOS version/date, OS and kernel version.", _NONE, system_info, 3600),
-    Tool("get_battery_info", "Battery charge, status, cycle count and health versus design capacity.", _NONE, battery_info, 20),
+    Tool("get_battery_info", "Battery charge, charging status, cycle count, design/full charge capacity (mWh), health percentage and wear level.", _NONE, battery_info, 20),
 ]
 TOOL_MAP = {t.name: t for t in TOOLS}
 

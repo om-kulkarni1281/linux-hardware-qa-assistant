@@ -169,7 +169,14 @@
     { title: "Battery", tool: "get_battery_info", icon: "battery", ask: "How healthy is my battery?",
       meter: (d) => d.battery_present && d.batteries[0].charge_percent != null ? { pct: d.batteries[0].charge_percent, label: `${d.batteries[0].charge_percent}% charged`, invert: true } : null,
       rows: (d) => d.battery_present
-        ? d.batteries.flatMap((b) => [["Status", b.status], ["Health", b.health_percent_of_design_capacity != null ? `${b.health_percent_of_design_capacity}% of design` : null], ["Cycles", b.cycle_count]])
+        ? d.batteries.flatMap((b) => [
+            ["Status", b.status || "Not available"],
+            ["Health", b.health_percent_of_design_capacity != null ? `${b.health_percent_of_design_capacity}% of design` : "Not available"],
+            ["Wear level", b.wear_level_percent != null ? `${b.wear_level_percent}%` : "Not available"],
+            ["Design capacity", b.design_capacity_mwh != null ? `${b.design_capacity_mwh.toLocaleString()} mWh` : "Not available"],
+            ["Full charge", b.full_charge_capacity_mwh != null ? `${b.full_charge_capacity_mwh.toLocaleString()} mWh` : "Not available"],
+            ["Cycles", b.cycle_count != null ? b.cycle_count : "Not available"],
+          ])
         : [["Battery", "not present"]] },
   ];
 

@@ -257,9 +257,15 @@ def parse_os_release(text: str) -> Dict[str, str]:
 
 
 def battery_health(energy_full: Optional[int], energy_design: Optional[int]) -> Optional[float]:
-    if energy_full and energy_design:
+    if energy_full and energy_design and energy_full > 0 and energy_design > 0:
         return round(100 * energy_full / energy_design, 1)
     return None
+
+
+def battery_wear(health_percent: Optional[float]) -> Optional[float]:
+    if health_percent is None:
+        return None
+    return max(round(100.0 - health_percent, 1), 0.0)
 
 
 # ---------------------------------------------------------------- sysfs fallbacks (no pciutils)

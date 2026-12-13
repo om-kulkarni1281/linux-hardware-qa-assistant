@@ -414,17 +414,24 @@ def battery_info(runner, args: Dict[str, Any]) -> Dict[str, Any]:
             wmi_bat = {}
         out = []
         for idx, b in enumerate(rows):
-            full = b.get("FullChargeCapacity") or (wmi_bat.get("FullChargedCapacity") if idx == 0 else None)
-            design = b.get("DesignCapacity") or (wmi_bat.get("DesignedCapacity") if idx == 0 else None)
+            raw_full = b.get("FullChargeCapacity") or (wmi_bat.get("FullChargedCapacity") if idx == 0 else None)
+            raw_design = b.get("DesignCapacity") or (wmi_bat.get("DesignedCapacity") if idx == 0 else None)
+            full = int(raw_full) if raw_full is not None and int(raw_full) > 0 else None
+            design = int(raw_design) if raw_design is not None and int(raw_design) > 0 else None
             cyc = wmi_bat.get("CycleCount") if idx == 0 else None
             cyc_val = int(cyc) if cyc is not None and int(cyc) > 0 else None
+            health = P.battery_health(full, design)
             out.append({
                 "name": (b.get("DeviceID") or f"BAT{idx}")[:32],
+                "manufacturer": None,
                 "charge_percent": int(b["EstimatedChargeRemaining"]) if b.get("EstimatedChargeRemaining") is not None else None,
                 "status": _BATTERY_STATUS.get(int(b.get("BatteryStatus") or 0), "Unknown"),
                 "technology": _BATTERY_CHEM.get(int(b.get("Chemistry") or 0), "Unknown"),
                 "cycle_count": cyc_val,
-                "health_percent_of_design_capacity": P.battery_health(full, design),
+                "design_capacity_mwh": design,
+                "full_charge_capacity_mwh": full,
+                "health_percent_of_design_capacity": health,
+                "wear_level_percent": P.battery_wear(health),
             })
         return {"battery_present": True, "batteries": out}
     # Fallback to kernel32 GetSystemPowerStatus
@@ -439,11 +446,15 @@ def battery_info(runner, args: Dict[str, Any]) -> Dict[str, Any]:
                 "battery_present": True,
                 "batteries": [{
                     "name": "BAT0",
+                    "manufacturer": None,
                     "charge_percent": pct,
                     "status": status,
                     "technology": None,
                     "cycle_count": None,
+                    "design_capacity_mwh": None,
+                    "full_charge_capacity_mwh": None,
                     "health_percent_of_design_capacity": None,
+                    "wear_level_percent": None,
                 }],
             }
     except Exception:

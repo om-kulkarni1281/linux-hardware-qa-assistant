@@ -119,6 +119,9 @@ def test_windows_tools_canonical_schema_and_offline_answers():
     bat = execute_tool(r, "get_battery_info")
     assert bat["ok"] and bat["data"]["battery_present"] and bat["data"]["batteries"][0]["charge_percent"] == 75
     assert bat["data"]["batteries"][0]["health_percent_of_design_capacity"] == 85.0
+    assert bat["data"]["batteries"][0]["wear_level_percent"] == 15.0
+    assert bat["data"]["batteries"][0]["design_capacity_mwh"] == 50000
+    assert bat["data"]["batteries"][0]["full_charge_capacity_mwh"] == 42500
     assert bat["data"]["batteries"][0]["cycle_count"] == 140
 
     ag = Agent(r, OfflineBackend(capability_summary(r)))
@@ -161,3 +164,57 @@ def test_environment_info_detects_docker_and_wsl(monkeypatch):
     monkeypatch.setattr(web, "HOSTED", True)
     info3 = web._environment_info()
     assert info3["environment"] == "hosted" and info3["environment_note"] is None
+
+
+def test_windows_battery_edge_cases(monkeypatch):
+    # 1. Unavailable design capacity + zero values -> None (never invent or divide by zero)
+    r_zero = FakeWinRunner({
+        "win_battery": {"DeviceID": "BAT0", "EstimatedChargeRemaining": 50, "BatteryStatus": 2, "Chemistry": 6},
+        "win_battery_wmi": {"DesignedCapacity": 0, "FullChargedCapacity": 0, "CycleCount": 0},
+    })
+    b0 = execute_tool(r_zero, "get_battery_info")["data"]["batteries"][0]
+    assert b0["design_capacity_mwh"] is None
+    assert b0["full_charge_capacity_mwh"] is None
+    assert b0["health_percent_of_design_capacity"] is None
+    assert b0["wear_level_percent"] is None
+    assert b0["cycle_count"] is None
+
+    # 2. Missing battery (desktop / BatteryFlag=128)
+    r_none = FakeWinRunner({"win_battery": []})
+    class FakeK32:
+        @staticmethod
+        def GetSystemPowerStatus(ptr):
+            ptr._obj.BatteryFlag = 128
+            return 1
+    monkeypatch.setattr(W.ctypes.windll, "kernel32", FakeK32(), raising=False)
+    res_none = execute_tool(r_none, "get_battery_info")
+    assert res_none["ok"] and res_none["data"]["battery_present"] is False
+
+
+def test_linux_battery_mwh_and_wear_edge_cases():
+    from hwassist.executor import FixtureRunner
+    from hwassist.fixtures import SAMPLE_LAPTOP
+
+    fx = FixtureRunner(SAMPLE_LAPTOP, privileged=True)
+    bat = execute_tool(fx, "get_battery_info")["data"]["batteries"][0]
+    assert bat["design_capacity_mwh"] == 57000
+    assert bat["full_charge_capacity_mwh"] == 41200
+    assert bat["health_percent_of_design_capacity"] == 72.3
+    assert bat["wear_level_percent"] == 27.7
+
+    # Zero capacity & missing battery on Linux
+    empty_fx = FixtureRunner({"commands": {}, "files": {}, "dirs": {"/sys/class/power_supply": ["AC"]}})
+    assert execute_tool(empty_fx, "get_battery_info")["data"]["battery_present"] is False
+
+    zero_fx = FixtureRunner({
+        "commands": {},
+        "files": {
+            "/sys/class/power_supply/BAT1/status": "Charging\n",
+            "/sys/class/power_supply/BAT1/capacity": "80\n",
+            "/sys/class/power_supply/BAT1/energy_full": "0\n",
+            "/sys/class/power_supply/BAT1/energy_full_design": "0\n",
+        },
+        "dirs": {"/sys/class/power_supply": ["BAT1"]},
+    })
+    bz = execute_tool(zero_fx, "get_battery_info")["data"]["batteries"][0]
+    assert bz["health_percent_of_design_capacity"] is None and bz["wear_level_percent"] is None
