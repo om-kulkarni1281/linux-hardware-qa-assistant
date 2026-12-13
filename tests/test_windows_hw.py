@@ -254,3 +254,43 @@ def test_linux_cpu_proc_stat_and_thermal():
     }
     cpu = execute_tool(FixtureRunner(fx_data), "get_cpu_info")["data"]
     assert cpu["current_mhz"] == 2400 and cpu["temperature_c"] == 46.5
+
+
+def test_windows_memory_missing_modules_and_unusual_configs():
+    # Missing modules & empty array -> slot_and_capacity_data unavailable, usage still works
+    r_empty = FakeWinRunner({"win_mem_dimm": [], "win_mem_arr": []})
+    m_empty = execute_tool(r_empty, "get_memory_info")["data"]
+    assert m_empty["usage"]["total_bytes"] > 0
+    assert "physical" not in m_empty and "unavailable" in m_empty["slot_and_capacity_data"]
+
+    # LPDDR5 with zero max capacity -> physical present, upgrade cannot determine
+    r_lp = FakeWinRunner({
+        "win_mem_dimm": [{"DeviceLocator": "RAM1", "Capacity": 8589934592, "ConfiguredClockSpeed": 6400, "SMBIOSMemoryType": 35}],
+        "win_mem_arr": {"MaxCapacity": 0, "MaxCapacityEx": 0, "MemoryDevices": 2},
+    })
+    m_lp = execute_tool(r_lp, "get_memory_info")["data"]
+    assert m_lp["physical"]["modules"][0]["type"] == "LPDDR5"
+    assert m_lp["physical"]["installed_human"] == "8 GB"
+    assert m_lp["upgrade"]["can_determine"] is False
+
+
+def test_linux_memory_free_cached_committed():
+    from hwassist import parsers as P
+    from hwassist.executor import FixtureRunner
+    from hwassist.fixtures import SAMPLE_LAPTOP
+
+    mi = P.parse_meminfo(
+        "MemTotal:       16384000 kB\n"
+        "MemFree:         2048000 kB\n"
+        "MemAvailable:    8192000 kB\n"
+        "Buffers:          512000 kB\n"
+        "Cached:          4096000 kB\n"
+        "Committed_AS:   12288000 kB\n"
+        "SwapTotal:       2097152 kB\n"
+    )
+    assert mi["free_human"] and mi["cached_human"] and mi["committed_human"]
+
+    fx = FixtureRunner(SAMPLE_LAPTOP, privileged=True)
+    mem = execute_tool(fx, "get_memory_info")["data"]
+    assert mem["usage"]["free_human"] and mem["usage"]["cached_human"]
+    assert mem["physical"]["installed_human"] == "16 GB"

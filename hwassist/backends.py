@@ -187,7 +187,7 @@ class GeminiBackend:
 
 # ---------------------------------------------------------------- Offline
 _TOPICS = [
-    ("get_memory_info", r"\b(ram|memory|dimm|slots?|sodimm|ddr\d?)\b"),
+    ("get_memory_info", r"\b(ram|memory|dimm|slots?|sodimm|ddr\d?|lpddr\d?|cached|committed)\b"),
     ("get_storage_info", r"\b(ssd|nvme|hdd|disks?|drives?|storage|sata|partitions?|volumes?|space)\b|\b[a-z]:|\b[a-z]\s+drive\b"),
     ("get_cpu_info", r"\b(cpu|processor|cores?|threads?|clock|frequency|usage|temp|temperature)\b"),
     ("get_gpu_info", r"\b(gpu|graphics?|video card|nvidia|vram|vga)\b"),
@@ -230,8 +230,16 @@ def _r_cpu(d, q=""):
 
 def _r_mem(d, q=""):
     u, p, up = d.get("usage"), d.get("physical"), d.get("upgrade")
-    if u and re.search(r"\b(free|available|used|usage|using)\b", q) and not re.search(r"\b(slots?|upgrade|add|max|maximum|expand)\b", q):
-        return f"{u['used_human']} of {u['total_human']} is in use and {u['available_human']} is available right now."
+    if u and re.search(r"\b(free|available|used|usage|using|cached|committed)\b", q) and not re.search(r"\b(slots?|upgrade|add|max|maximum|expand)\b", q):
+        extra = []
+        if u.get("free_human"):
+            extra.append(f"{u['free_human']} completely free")
+        if u.get("cached_human"):
+            extra.append(f"{u['cached_human']} cached")
+        if u.get("committed_human"):
+            extra.append(f"{u['committed_human']} committed")
+        tail = f" ({', '.join(extra)})." if extra else "."
+        return f"{u['used_human']} of {u['total_human']} is in use and {u['available_human']} is available right now{tail}"
     out = []
     if p and p["modules"]:
         mods = ", ".join(f"{m['size_human']} {m['type'] or ''}{' @ ' + m['speed'] if m['speed'] else ''}".strip() for m in p["modules"])

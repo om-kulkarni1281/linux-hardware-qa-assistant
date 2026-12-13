@@ -21,9 +21,12 @@ from .executor import ExecutionFailed, ToolUnavailable
 _SMBIOS_MEM_TYPE = {
     20: "DDR",
     21: "DDR2",
+    22: "DDR2 FB-DIMM",
     24: "DDR3",
     26: "DDR4",
+    30: "LPDDR4",
     34: "DDR5",
+    35: "LPDDR5",
 }
 
 _BATTERY_STATUS = {
@@ -89,6 +92,25 @@ def _query_list(runner, cmd_id: str) -> List[Dict[str, Any]]:
     return _json_list(runner.run(cmd_id))
 
 
+class _PERFORMANCE_INFO(ctypes.Structure):
+    _fields_ = [
+        ("cb", wintypes.DWORD),
+        ("CommitTotal", ctypes.c_size_t),
+        ("CommitLimit", ctypes.c_size_t),
+        ("CommitPeak", ctypes.c_size_t),
+        ("PhysicalTotal", ctypes.c_size_t),
+        ("PhysicalAvailable", ctypes.c_size_t),
+        ("SystemCache", ctypes.c_size_t),
+        ("KernelTotal", ctypes.c_size_t),
+        ("KernelPaged", ctypes.c_size_t),
+        ("KernelNonpaged", ctypes.c_size_t),
+        ("PageSize", ctypes.c_size_t),
+        ("HandleCount", wintypes.DWORD),
+        ("ProcessCount", wintypes.DWORD),
+        ("ThreadCount", wintypes.DWORD),
+    ]
+
+
 def _live_memory_usage() -> Optional[Dict[str, Any]]:
     try:
         st = _MEMORYSTATUSEX()
@@ -99,12 +121,29 @@ def _live_memory_usage() -> Optional[Dict[str, Any]]:
         avail = int(st.ullAvailPhys)
         used = max(total - avail, 0)
         swap_total = max(int(st.ullTotalPageFile) - total, 0)
+        cached_human = None
+        committed_human = None
+        commit_limit_human = None
+        try:
+            pi = _PERFORMANCE_INFO()
+            pi.cb = ctypes.sizeof(_PERFORMANCE_INFO)
+            if ctypes.windll.kernel32.K32GetPerformanceInfo(ctypes.byref(pi), pi.cb) and pi.PageSize:
+                ps = int(pi.PageSize)
+                cached_human = P.human_bytes(int(pi.SystemCache) * ps)
+                committed_human = P.human_bytes(int(pi.CommitTotal) * ps)
+                commit_limit_human = P.human_bytes(int(pi.CommitLimit) * ps)
+        except Exception:
+            pass
         return {
             "used_percent": round(used / total * 100) if total else 0,
             "total_bytes": total,
             "total_human": P.human_bytes(total),
             "used_human": P.human_bytes(used),
             "available_human": P.human_bytes(avail),
+            "free_human": None,  # Windows reports Standby+Free combined as PhysicalAvailable
+            "cached_human": cached_human,
+            "committed_human": committed_human,
+            "commit_limit_human": commit_limit_human,
             "swap_total_human": P.human_bytes(swap_total) if swap_total else "0 B",
         }
     except Exception:
@@ -301,16 +340,20 @@ def memory_info(runner, args: Dict[str, Any], upgrade_fn) -> Dict[str, Any]:
         max_bytes = max_kb * 1024 if max_kb > 0 else None
         installed = sum(m["size_bytes"] for m in modules)
         free_slots = max(slots_total - len(modules), 0)
-        physical = {
-            "total_slots": slots_total,
-            "populated_slots": len(modules),
-            "free_slots": free_slots,
-            "maximum_capacity_bytes": max_bytes,
-            "maximum_capacity_human": P.human_bytes(max_bytes) if max_bytes else None,
-            "modules": modules,
-            "soldered_suspected": False,
-        }
-        upgrade = upgrade_fn(physical, installed)
+        if not modules and slots_total == 0:
+            priv = "unavailable: no SMBIOS memory slot or module data reported"
+        else:
+            physical = {
+                "total_slots": slots_total,
+                "populated_slots": len(modules),
+                "free_slots": free_slots,
+                "installed_human": P.human_bytes(installed) if installed else None,
+                "maximum_capacity_bytes": max_bytes,
+                "maximum_capacity_human": P.human_bytes(max_bytes) if max_bytes else None,
+                "modules": modules,
+                "soldered_suspected": False,
+            }
+            upgrade = upgrade_fn(physical, installed)
     except (ToolUnavailable, ExecutionFailed, ValueError, KeyError) as e:
         priv = f"unavailable: {e}"
     if usage is None and physical is None:

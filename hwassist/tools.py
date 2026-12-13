@@ -160,12 +160,22 @@ def memory_info(runner, args):
             lambda: (P.parse_free(runner.run("free")), "free -b"),
             lambda: (P.parse_meminfo(runner.read("/proc/meminfo")), "/proc/meminfo"),
         ])
+        if usage and usage.get("committed_human") is None:
+            try:
+                mi = P.parse_meminfo(runner.read("/proc/meminfo"))
+                for k in ("committed_human", "free_human", "cached_human"):
+                    if usage.get(k) is None and mi.get(k) is not None:
+                        usage[k] = mi[k]
+            except ToolUnavailable:
+                pass
     except ToolError:
         pass
     physical, upgrade, priv = None, None, "available"
     try:
         physical = P.parse_dmidecode_memory(runner.run("dmidecode_memory"))
         installed = sum(m["size_bytes"] for m in physical["modules"])
+        if installed:
+            physical["installed_human"] = P.human_bytes(installed)
         upgrade = _upgrade(physical, installed)
     except PermissionNeeded:
         priv = "unavailable: reading slot/maximum-capacity data needs root (run scripts/install_sudoers.sh once)"
@@ -334,7 +344,7 @@ _NONE = {"properties": {}}
 TOOLS: List[Tool] = [
     Tool("get_cpu_info", "CPU model, physical cores, logical CPUs/threads, live usage %, per-core usage, current/min/max clock speeds, temperature (if exposed), caches, architecture.", _NONE, cpu_info, 2),
     Tool("get_memory_info",
-         "RAM: total/used/available, plus (if permitted) physical slots, free slots, installed module types/speeds, board maximum capacity and a precomputed upgrade analysis. Use for any RAM question or upgrade question.",
+         "RAM: total/used/available/free, cached/committed memory, plus (if permitted) physical slots, free slots, installed module capacities/types/speeds, board maximum capacity and upgrade analysis. Use for any RAM or upgrade question.",
          _NONE, memory_info, 20),
     Tool("get_storage_info",
          "Disks and drive partitions: model, total size, type (NVMe SSD / SATA SSD / HDD / eMMC / USB external), mountpoints/drive letters (e.g. C:, D:, /), filesystem, and available free space. Optionally filter to one disk or drive like 'nvme0n1', 'disk0', or 'C:'.",

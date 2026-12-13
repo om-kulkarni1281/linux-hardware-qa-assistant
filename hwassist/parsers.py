@@ -153,11 +153,13 @@ def parse_free(text: str) -> Dict[str, Any]:
             swap = [int(c) for c in cols[1:3]]
     if not mem:
         raise ValueError("unrecognised `free` output")
-    total, used, _free, _shared, _cache, avail = mem
+    total, used, free_b, _shared, cache_b, avail = mem
     return {
         "used_percent": round(100 * (total - avail) / total) if total else None,
         "total_bytes": total, "total_human": human_bytes(total),
         "used_human": human_bytes(used), "available_human": human_bytes(avail),
+        "free_human": human_bytes(free_b), "cached_human": human_bytes(cache_b),
+        "committed_human": None,
         "swap_total_human": human_bytes(swap[0]) if swap else None,
     }
 
@@ -173,6 +175,9 @@ def parse_meminfo(text: str) -> Dict[str, Any]:
         "used_percent": round(100 * used / total),
         "total_bytes": total, "total_human": human_bytes(total),
         "used_human": human_bytes(used), "available_human": human_bytes(kb("MemAvailable")),
+        "free_human": human_bytes(kb("MemFree")) if "MemFree" in kv else None,
+        "cached_human": human_bytes(kb("Cached") + kb("Buffers")) if ("Cached" in kv or "Buffers" in kv) else None,
+        "committed_human": human_bytes(kb("Committed_AS")) if "Committed_AS" in kv else None,
         "swap_total_human": human_bytes(kb("SwapTotal")),
     }
 

@@ -149,13 +149,20 @@
         ["Virtual machine", d.hypervisor],
       ] },
     { title: "Memory", tool: "get_memory_info", icon: "memory", ask: "Can I add more RAM, and how much?",
-      meter: (d) => d.usage && d.usage.used_percent != null ? { pct: d.usage.used_percent, label: `${d.usage.used_percent}% in use` } : null,
+      meter: (d) => d.usage && d.usage.used_percent != null ? { pct: d.usage.used_percent, label: `${d.usage.used_percent}% in use (${d.usage.used_human} / ${d.usage.total_human})` } : null,
       rows: (d) => {
-        const rows = [["Usable", d.usage && d.usage.total_human], ["Available", d.usage && d.usage.available_human]];
+        const rows = [
+          ["Used / usable", d.usage ? `${d.usage.used_human} / ${d.usage.total_human}` : null],
+          ["Available", d.usage && d.usage.available_human],
+          ["Free", d.usage && d.usage.free_human],
+          ["Cached", d.usage && d.usage.cached_human],
+          ["Committed", d.usage && d.usage.committed_human],
+        ];
         if (d.physical) {
+          rows.push(["Installed RAM", d.physical.installed_human || "Not available"]);
           rows.push(["Slots used", `${d.physical.populated_slots} of ${d.physical.total_slots}`]);
-          d.physical.modules.forEach((m) => rows.push([m.slot || "Module", [m.size_human, m.type, m.speed].filter(Boolean).join(" ")]));
-          if (d.upgrade && d.upgrade.board_max_human) rows.push(["Board maximum", d.upgrade.board_max_human]);
+          d.physical.modules.forEach((m) => rows.push([m.slot || "Module", [m.size_human, m.type, m.speed].filter(Boolean).join(" ") || "Not available"]));
+          rows.push(["Board maximum", (d.upgrade && d.upgrade.board_max_human) || "Not available"]);
         } else rows.push(["Slots / maximum", d.slot_and_capacity_data]);
         return rows;
       } },
