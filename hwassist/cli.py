@@ -13,7 +13,7 @@ import os
 import sys
 
 from .agent import Agent, capability_summary
-from .backends import BackendError, GeminiBackend, OfflineBackend
+from .backends import BackendError, GeminiBackend, OfflineBackend, OllamaBackend
 from .executor import FixtureRunner, LiveRunner, make_live_runner
 from .fixtures import SAMPLE_LAPTOP
 from .tools import TOOLS
@@ -29,6 +29,8 @@ D, B, R = ("\033[2m", "\033[1m", "\033[0m") if _COLOR else ("", "", "")
 
 def build_agent(runner, backend_choice="auto", model=None) -> Agent:
     caps = capability_summary(runner)
+    if backend_choice == "local":
+        return Agent(runner, OllamaBackend(model, caps), fallback=None)
     key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
     if backend_choice in ("auto", "gemini") and key:
         try:

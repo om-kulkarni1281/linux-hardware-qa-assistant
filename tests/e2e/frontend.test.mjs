@@ -40,10 +40,11 @@ console.log("Frontend E2E against " + BASE);
 await test("page loads, status + controls populated, no error banner", async () => {
   const w = await open(); await ready(w);
   assert.equal($(w, "banner").hidden, true);
-  assert.ok($(w, "source").options.length === 2 && $(w, "engine").options.length === 2);
+  assert.ok($(w, "source").options.length === 2 && $(w, "engine").options.length === 3);
   assert.equal($(w, "engine").value, "auto");
   assert.equal($(w, "engine").options[0].textContent, "AI Assistant (Automatic)");
-  assert.equal($(w, "engine").options[1].textContent, "Offline Mode");
+  assert.equal($(w, "engine").options[1].textContent, "Local LLM (Ollama)");
+  assert.equal($(w, "engine").options[2].textContent, "Offline Mode");
   assert.ok(![...$(w, "source").options].some((o) => o.value === "demo_noroot"));
   assert.equal(w.document.querySelectorAll("#suggest button").length, 5);
 });

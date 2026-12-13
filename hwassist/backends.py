@@ -8,16 +8,20 @@ network and no quota (and makes tests deterministic).
 """
 from __future__ import annotations
 
+import json
+import os
 import random
 import re
 import time
+import urllib.error
+import urllib.request
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
 from .benchmark import format_benchmark_text
 from .guard import HELP
 from .insights import analyze_hardware, format_health_score_text, format_root_cause_text, format_upgrade_advice_text, get_ram_trend
-from .tools import TOOLS
+from .tools import TOOL_MAP, TOOLS
 
 
 class BackendError(Exception):
@@ -185,6 +189,155 @@ class GeminiBackend:
         self.contents.append(content)  # keep as-is (preserves thought signatures)
         self._force = None             # forced mode applies to the first request of a turn only
         return Reply(text=text.strip() or None, tool_calls=calls)
+
+
+# ---------------------------------------------------------------- Local LLM (Ollama)
+def ollama_status(base_url: Optional[str] = None, model: Optional[str] = None, timeout_s: float = 1.0) -> Dict[str, Any]:
+    """Check whether a local Ollama runtime is reachable and which models are installed."""
+    url = (base_url or os.environ.get("HWA_OLLAMA_URL") or "http://127.0.0.1:11434").rstrip("/")
+    target_model = model or os.environ.get("HWA_OLLAMA_MODEL") or "llama3.2"
+    try:
+        req = urllib.request.Request(f"{url}/api/tags", method="GET")
+        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+            data = json.loads(resp.read().decode("utf-8", "replace"))
+        models = [m.get("name") for m in (data.get("models") or []) if isinstance(m, dict) and m.get("name")]
+        return {"available": True, "url": url, "model": target_model, "models": models, "reason": None}
+    except Exception:
+        return {"available": False, "url": url, "model": target_model, "models": [], "reason": "Ollama not running locally"}
+
+
+def _ollama_tools_schema() -> List[Dict[str, Any]]:
+    out = []
+    for t in TOOLS:
+        props = {k: {"type": v["type"], "description": v.get("description", "")} for k, v in t.parameters["properties"].items()}
+        out.append({
+            "type": "function",
+            "function": {
+                "name": t.name,
+                "description": t.description,
+                "parameters": {"type": "object", "properties": props},
+            },
+        })
+    return out
+
+
+class OllamaBackend:
+    """Local LLM runtime via Ollama (/api/chat) with native tool calling + structured fallback."""
+
+    name = "ollama"
+    MAX_TURNS = 10
+    TIMEOUT_S = 30.0
+
+    def __init__(self, model: Optional[str] = None, capabilities: str = "", base_url: Optional[str] = None):
+        self.base_url = (base_url or os.environ.get("HWA_OLLAMA_URL") or "http://127.0.0.1:11434").rstrip("/")
+        self.model = model or os.environ.get("HWA_OLLAMA_MODEL") or "llama3.2"
+        self.capabilities = capabilities
+        self.messages: List[Dict[str, Any]] = []
+        self._turns: List[int] = []
+        self._mark = 0
+        self._force: Optional[List[str]] = None
+        self._tools_schema = _ollama_tools_schema()
+
+    def reset(self):
+        self.messages, self._turns, self._mark, self._force = [], [], 0, None
+
+    def rollback(self):
+        del self.messages[self._mark:]
+        if self._turns and self._turns[-1] >= self._mark:
+            self._turns.pop()
+
+    def _trim(self):
+        if len(self._turns) > self.MAX_TURNS:
+            cut = self._turns[-self.MAX_TURNS]
+            del self.messages[:cut]
+            self._turns = [i - cut for i in self._turns[-self.MAX_TURNS:]]
+
+    def start_turn(self, text: str, force_tools: Optional[List[str]] = None) -> Reply:
+        self._trim()
+        self._mark = len(self.messages)
+        self._turns.append(self._mark)
+        self._force = list(force_tools) if force_tools else None
+        self.messages.append({"role": "user", "content": text})
+        return self._chat()
+
+    def submit_tool_results(self, results: List[Tuple[str, dict]]) -> Reply:
+        for name, res in results:
+            self.messages.append({"role": "tool", "name": name, "content": json.dumps(res)})
+        return self._chat()
+
+    def _post(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        body = json.dumps(payload).encode("utf-8")
+        req = urllib.request.Request(f"{self.base_url}/api/chat", data=body, headers={"Content-Type": "application/json"}, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=self.TIMEOUT_S) as resp:
+                return json.loads(resp.read().decode("utf-8", "replace"))
+        except urllib.error.HTTPError as e:
+            err_body = ""
+            try:
+                err_body = e.read().decode("utf-8", "replace")
+            except Exception:
+                pass
+            if e.code == 404 or "not found" in err_body.lower():
+                raise BackendError(f"Ollama model '{self.model}' is not installed (run: ollama pull {self.model})", "other") from e
+            if e.code == 400 and "support tools" in err_body.lower():
+                raise BackendError("tools_unsupported", "other") from e
+            raise BackendError(f"Ollama returned HTTP {e.code}", "transient" if e.code >= 500 else "other") from e
+        except (urllib.error.URLError, ConnectionError, OSError) as e:
+            if isinstance(e, TimeoutError) or "timed out" in str(e).lower():
+                raise BackendError("Ollama timed out waiting for the local model", "transient") from e
+            raise BackendError(f"Ollama is not reachable at {self.base_url} (start Ollama or choose another Response Mode)", "transient") from e
+        except (ValueError, KeyError) as e:
+            raise BackendError("Ollama returned an invalid JSON response", "other") from e
+
+    def _chat(self) -> Reply:
+        sys_msg = SYSTEM_PROMPT + ("\n\nEnvironment: " + self.capabilities if self.capabilities else "")
+        msgs = [{"role": "system", "content": sys_msg}, *self.messages]
+        try:
+            data = self._post({"model": self.model, "messages": msgs, "tools": self._tools_schema, "stream": False})
+        except BackendError as e:
+            if str(e) != "tools_unsupported":
+                raise
+            # Controlled structured-response adapter for local models without native tool calling
+            adapter_sys = (
+                sys_msg
+                + "\n\nAvailable read-only tools: "
+                + ", ".join(t.name for t in TOOLS)
+                + '. To call tools, reply ONLY with JSON: {"tool_calls": [{"name": "<tool>", "args": {}}]}.'
+            )
+            data = self._post({"model": self.model, "messages": [{"role": "system", "content": adapter_sys}, *self.messages], "stream": False})
+
+        msg = data.get("message") or {}
+        raw_calls = msg.get("tool_calls") or []
+        calls: List[Tuple[str, Dict[str, Any]]] = []
+        for c in raw_calls:
+            fn = (c.get("function") or {}) if isinstance(c, dict) else {}
+            name = fn.get("name")
+            args = fn.get("arguments") or {}
+            if isinstance(args, str):
+                try:
+                    args = json.loads(args)
+                except ValueError:
+                    args = {}
+            if isinstance(name, str) and name:
+                calls.append((name, args if isinstance(args, dict) else {}))
+
+        text = (msg.get("content") or "").strip()
+        if not calls and text.startswith("{"):
+            try:
+                parsed = json.loads(text)
+                if isinstance(parsed, dict) and isinstance(parsed.get("tool_calls"), list):
+                    for tc in parsed["tool_calls"]:
+                        if isinstance(tc, dict) and isinstance(tc.get("name"), str):
+                            calls.append((tc["name"], tc.get("args") if isinstance(tc.get("args"), dict) else {}))
+                    text = ""
+            except ValueError:
+                pass
+
+        if not calls and not text:
+            raise BackendError("Ollama returned an empty answer", "other")
+        self.messages.append({"role": "assistant", "content": text, **({"tool_calls": raw_calls} if raw_calls else {})})
+        self._force = None
+        return Reply(text=text or None, tool_calls=calls)
 
 
 # ---------------------------------------------------------------- Offline

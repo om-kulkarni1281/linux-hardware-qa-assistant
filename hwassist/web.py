@@ -34,7 +34,7 @@ from pydantic import BaseModel, Field
 
 from . import __version__
 from .agent import Agent
-from .backends import OfflineBackend
+from .backends import OfflineBackend, ollama_status
 from .benchmark import get_latest_benchmark, run_benchmarks, set_latest_benchmark
 from .cli import build_agent
 from .executor import FixtureRunner, LiveRunner, make_live_runner
@@ -126,7 +126,8 @@ _last_fresh: Dict[str, float] = {}
 
 
 def _new_agent(source: str, engine: str) -> Agent:
-    return build_agent(make_runner(source), "offline" if engine == "offline" else "auto")
+    mode = "local" if engine == "local" else ("offline" if engine == "offline" else "auto")
+    return build_agent(make_runner(source), mode)
 
 
 def _gc():
@@ -161,7 +162,7 @@ class ChatIn(BaseModel):
     message: str = Field(min_length=1, max_length=500)
     session_id: Optional[str] = Field(default=None, max_length=64)
     source: Optional[SourceId] = None
-    engine: Literal["auto", "offline"] = "auto"
+    engine: Literal["auto", "local", "offline"] = "auto"
 
 
 class ResetIn(BaseModel):
@@ -221,9 +222,11 @@ def status():
                     else "No Gemini key is configured, so everything stays on this machine."),
         "sources": [{"id": k, **v} for k, v in SOURCES.items()],
         "engines": [
-            {"id": "auto", "label": "Gemini, offline fallback" if key else "Offline (no Gemini key set)"},
-            {"id": "offline", "label": "Offline only (nothing leaves the machine)"},
+            {"id": "auto", "label": "Gemini, offline fallback" if key else "Offline (no Gemini key set)", "available": True},
+            {"id": "local", "label": "Local LLM (Ollama)", "available": not HOSTED, "reason": "disabled on hosted demo" if HOSTED else None},
+            {"id": "offline", "label": "Offline only (nothing leaves the machine)", "available": True},
         ],
+        "local_llm": {"available": False, "reason": "disabled on hosted demo"} if HOSTED else ollama_status(),
     }
 
 
@@ -342,6 +345,8 @@ def chat(body: ChatIn, request: Request):
             source = body.source or default_source()
             if not SOURCES[source]["available"]:
                 raise HTTPException(403, f"Live hardware detection is unavailable here ({SOURCES[source]['reason']}). Choose the sample laptop.")
+            if body.engine == "local" and HOSTED:
+                raise HTTPException(403, "Local LLM (Ollama) is disabled on this public server.")
             _evict_for_ip(_ip(request))
             sess = Session(_new_agent(source, body.engine), source, body.engine, _ip(request))
             sid = uuid.uuid4().hex

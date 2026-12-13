@@ -5,8 +5,8 @@
   const $ = (id) => document.getElementById(id);
   const state = { sessionId: null, busy: false, status: null, source: null, engine: "auto", history: [], histIdx: -1, bannerKind: null, lastHardware: null, cpuHistory: [], cpuTimer: null, monitorActive: false, monitorIntervalMs: 5000, monitorTimer: null, monitorInFlight: false, lastMonitorAt: null, lastLiveMetrics: null };
   const SUGGESTIONS = ["Can I add more RAM, and how much?", "Is my SSD NVMe?", "What CPU do I have?", "And what about the GPU?", "How healthy is my battery?"];
-  const ENGINE_LABEL = { gemini: "AI Assistant", offline: "Offline Mode", "safety filter": "Safety filter" };
-  const ENGINE_OPTION_LABEL = { auto: "AI Assistant (Automatic)", offline: "Offline Mode" };
+  const ENGINE_LABEL = { gemini: "AI Assistant", ollama: "Local LLM", offline: "Offline Mode", "safety filter": "Safety filter" };
+  const ENGINE_OPTION_LABEL = { auto: "AI Assistant (Automatic)", local: "Local LLM (Ollama)", offline: "Offline Mode" };
   const SVG_NS = "http://www.w3.org/2000/svg";
   const ICONS = {
     system: ["M4 5h16v10H4z", "M2 19h20"], cpu: ["M7 7h10v10H7z", "M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"],
@@ -678,7 +678,11 @@
       const s = await api("/api/status", {}, 10000); state.status = s; clearBanner("error");
       const src = $("source"), eng = $("engine");
       s.sources.filter((x) => x.id !== "demo_noroot").forEach((x) => { const o = el("option", { value: x.id, text: x.label, title: x.description }); if (!x.available) { o.disabled = true; o.text += ` (${x.reason || "unavailable"})`; } src.append(o); });
-      s.engines.forEach((x) => eng.append(el("option", { value: x.id, text: ENGINE_OPTION_LABEL[x.id] || x.label })));
+      s.engines.forEach((x) => {
+        const o = el("option", { value: x.id, text: ENGINE_OPTION_LABEL[x.id] || x.label });
+        if (x.available === false) { o.disabled = true; o.text += ` (${x.reason || "unavailable"})`; }
+        eng.append(o);
+      });
       state.source = s.default_source; src.value = state.source; eng.value = state.engine; $("q").maxLength = s.max_message_chars || 500;
       const restart = (why) => { const had = !!log().querySelector(".msg"); newChat(false); if (had) addSystem(`${why}. Started a new conversation.`); };
       src.onchange = () => { state.source = src.value; state.cpuHistory = []; stopCpuPolling(); restart(`Switched to “${src.selectedOptions[0].text}”`); loadHardware(); };

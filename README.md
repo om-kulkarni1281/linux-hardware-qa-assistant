@@ -63,6 +63,8 @@ Other options: `--demo` (recorded sample laptop), `--backend offline`, `--trace`
 |---|---|---|
 | `GEMINI_API_KEY` (or `GOOGLE_API_KEY`) | unset | enables Gemini; without it the offline engine answers |
 | `HWA_MODEL` | `gemini-2.5-flash` | any Gemini model with function calling |
+| `HWA_OLLAMA_URL` | `http://127.0.0.1:11434` | local Ollama server URL for `Local LLM (Ollama)` mode |
+| `HWA_OLLAMA_MODEL` | `llama3.2` | locally installed Ollama model name (3B–8B recommended) |
 | `HWA_DEFAULT_SOURCE` | `live` (`demo` when hosted) | `live`, `demo` or `demo_noroot` |
 | `HWA_HOSTED` | `0` | `1` = public-deployment defaults |
 | `HWA_ALLOW_LIVE` | `1` (`0` when hosted) | allow reading the server's own hardware |
@@ -77,7 +79,7 @@ Design: a warm editorial look (paper background, navy ink, orange accents) with 
 - **Source card**: shows the environment badge (`LIVE HOST`, `DOCKER VM`, `WSL`, `SAMPLE DATA`, or `HOSTED DEMO`), detected OS and machine model, **Copy Specs** action, **Hardware Health Score** (0–100 score, category, positive/negative factors, and unmeasured sensor notes), **Smart Insights** alerts/recommendations, and spec-sheet cards for system, CPU (with live-updating usage chart), memory (installed/used/available meter and slots), storage (physical disks, partitions, and low-space warnings), graphics, network, and battery (charge meter, health, and wear level). Each card has an **Ask** button that sends a matching question.
 - **Chat**: follow-ups work; each answer includes a bottom-right copy icon button. Enter sends, Shift+Enter adds a line, ↑ recalls earlier questions, `/` focuses the box.
 - **Data source** (top right, with a **Read hardware** button that refreshes on demand and smooth-scrolls to the conversation): *This laptop (live)* · *Sample ThinkPad (recorded data)*.
-- **Response Mode**: *AI Assistant (Automatic)* (Gemini function calling with automatic offline fallback) · *Offline Mode* (answers locally using detected hardware data).
+- **Response Mode**: *AI Assistant (Automatic)* (Gemini function calling with automatic offline fallback) · *Local LLM (Ollama)* (runs on your local Ollama runtime; nothing sent externally) · *Offline Mode* (deterministic rule-based answers using local hardware data).
 - Loading skeletons, input locking while busy, friendly errors with **Try again**, offline-browser banner, light / dark theme toggle (remembered), responsive layout (tabs on phones), keyboard and screen-reader friendly, no external fonts, scripts or requests.
 
 ## API
@@ -180,6 +182,15 @@ hwassist/web.py       API + static UI                                     hwassi
 hwassist/static/      index.html, styles.css, app.js, logo.jpg, fonts     scripts/install_sudoers.sh
 tests/                pytest + tests/e2e (jsdom)                          Dockerfile, docker-compose.yml, render.yaml, Procfile
 ```
+
+## Local LLM (Ollama) & Privacy
+
+- **Prerequisites**: Install [Ollama](https://ollama.com), start the local Ollama service (`http://127.0.0.1:11434`), and pull a tool-capable model such as `ollama pull llama3.2` or `ollama pull qwen2.5:3b` (typically requires 4–8 GB+ free RAM).
+- **Tool Calling & Limitations**: `OllamaBackend` uses native `/api/chat` tool calling for compatible models and falls back to a controlled JSON structured-response adapter when a local model does not support native tools; every requested tool is still validated against the read-only allow-list (`TOOL_MAP`). Smaller local models may be less consistent at multi-tool follow-ups than Gemini.
+- **Privacy Comparison**:
+  - **AI Assistant (Automatic / Gemini)**: Sends your question and relevant tool outputs to Google's Gemini API (falls back to Offline Mode on failure).
+  - **Local LLM (Ollama)**: Keeps your question and hardware readings on your local machine (`HWA_OLLAMA_URL`, default `127.0.0.1:11434`); disabled on hosted public demos.
+  - **Offline Mode**: Deterministic rule-based answers; zero LLM calls and zero external network traffic.
 
 ## Limitations
 - Maximum RAM is what firmware reports; some vendors report it wrongly.
