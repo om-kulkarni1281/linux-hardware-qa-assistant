@@ -2,7 +2,7 @@
 
 Ask plain-language questions about **your own laptop (Linux or Windows)** ("Can I add more RAM, and how much?", "How much free space is on my C: drive?", "and what about the GPU?") from a **web UI** or a **terminal chat**.
 
-The LLM never guesses specs and never touches a shell. It can only call seven **read-only, allow-listed tools**; their output is parsed into structured JSON and the answer is written strictly from that JSON. When data is missing it says *"I can't determine that"* and why.
+The LLM never guesses specs and never touches a shell. It can only call **read-only, allow-listed tools** (7 core hardware categories plus Health Score, Root Cause Analysis, Benchmark Results, and Upgrade Advisor); their output is parsed into structured JSON and the answer is written strictly from that JSON. When data is missing it says *"I can't determine that"* and why.
 
 - **Gemini function calling** (free API key), with **forced tool use** on hardware questions, retries, a circuit breaker and an automatic **offline fallback**
 - **Real detection** on **Linux** (`lscpu`, `lsblk`, `free`, `lspci`, `nvidia-smi`, `dmidecode`, `/proc`, `/sys`) and **Windows** (allow-listed WMI/CIM queries + `kernel32` memory/power APIs)
@@ -13,18 +13,23 @@ The LLM never guesses specs and never touches a shell. It can only call seven **
 <p align="center"><sub>Screenshots use the recorded sample laptop. On your own machine the same UI shows your real readings.</sub></p>
 
 ```
-Browser UI ──/api/chat──► FastAPI ──► Agent  (per-session context · tool cache · audit trace · safety filter)
-Terminal CLI ─────────────────────────►  │
-                                         ├─ GeminiBackend  function calling · retries · timeouts · circuit breaker ─┐ on failure
-                                         └─ OfflineBackend router + templates + follow-up memory                  ◄┘ falls back
-                                         ▼
-                      tools.py   schema-validated args · fallback chains · sanitised JSON · precomputed answers
-                                         ▼
-                      executor.py  ALLOW-LIST · shell=False · no $PATH · timeout · output cap · scrubbed env
-                                         ▼
-                      Linux:   lscpu · lsblk · free · lspci · nvidia-smi · sudo -n dmidecode -t memory · /proc · /sys
-                      Windows: Win32 CIM/WMI · kernel32 / ntdll / powrprof · nvidia-smi (when present)
+Browser UI ──HTTP/JSON──► FastAPI Backend (web.py) ──► Agent (guard.py · session context · cache · trace)
+Terminal CLI ────────────────────────────────────────►  │
+                                                        ├─► AI Provider Layer:
+                                                        │     • GeminiBackend  (function calling · retries · circuit breaker)
+                                                        │     • OllamaBackend  (local /api/chat · native tools + JSON adapter)
+                                                        │     • OfflineBackend (deterministic router · templates · follow-ups)
+                                                        ▼
+                                      Hardware Detection & Analysis Layer (tools.py · insights.py · benchmark.py)
+                                                        ▼
+                                      Platform-Specific Executors (executor.py: ALLOW-LIST · shell=False · timeout · cap)
+                                       ├── Linux:   lscpu · lsblk · free · lspci · nvidia-smi · sudo -n dmidecode · /proc · /sys
+                                       └── Windows: Win32 CIM/WMI · kernel32 / ntdll / powrprof · nvidia-smi (when present)
+                                                        ▼
+                                      Hardware Data Parsers (parsers.py · windows_hw.py) ──► Normalized JSON Responses
 ```
+
+For the internship presentation walkthrough and Q&A notes, see [docs/SUBMISSION_GUIDE.md](docs/SUBMISSION_GUIDE.md).
 
 ## Quick start (Linux)
 
@@ -76,7 +81,7 @@ Other options: `--demo` (recorded sample laptop), `--backend offline`, `--trace`
 
 Design: a warm editorial look (paper background, navy ink, orange accents) with a **Source** card showing the active hardware readings and a dark **Conversation** card. Fonts (Instrument Sans / Instrument Serif, SIL OFL) are self-hosted, so the page makes no external requests.
 
-- **Source card**: shows the environment badge (`LIVE HOST`, `DOCKER VM`, `WSL`, `SAMPLE DATA`, or `HOSTED DEMO`), detected OS and machine model, **Copy Specs** action, **Hardware Health Score** (0–100 score, category, positive/negative factors, and unmeasured sensor notes), **Smart Insights** alerts/recommendations, and spec-sheet cards for system, CPU (with live-updating usage chart), memory (installed/used/available meter and slots), storage (physical disks, partitions, and low-space warnings), graphics, network, and battery (charge meter, health, and wear level). Each card has an **Ask** button that sends a matching question.
+- **Source card**: shows the environment badge (`LIVE HOST`, `DOCKER VM`, `WSL`, `SAMPLE DATA`, or `HOSTED DEMO`), detected OS and machine model, **Copy Specs** action, **Hardware Health Score** (0–100), **Live Monitoring** (Start/Stop bounded polling), **Smart Insights**, **Root Cause Analysis**, **Upgrade Recommendations**, **Benchmark** (Start Benchmark), and spec-sheet cards for system, CPU (with live usage chart), memory, storage, graphics, network, and battery. Each card has an **Ask** button that sends a matching question.
 - **Chat**: follow-ups work; each answer includes a bottom-right copy icon button. Enter sends, Shift+Enter adds a line, ↑ recalls earlier questions, `/` focuses the box.
 - **Data source** (top right, with a **Read hardware** button that refreshes on demand and smooth-scrolls to the conversation): *This laptop (live)* · *Sample ThinkPad (recorded data)*.
 - **Response Mode**: *AI Assistant (Automatic)* (Gemini function calling with automatic offline fallback) · *Local LLM (Ollama)* (runs on your local Ollama runtime; nothing sent externally) · *Offline Mode* (deterministic rule-based answers using local hardware data).
@@ -87,9 +92,11 @@ Design: a warm editorial look (paper background, navy ink, orange accents) with 
 | Method & path | Purpose |
 |---|---|
 | `GET /api/status` | version, environment mode, sources (with availability reason), engines, privacy statement |
-| `GET /api/hardware?source=&fresh=` | every tool's result plus `insights` and `health_score` for the dashboard (refresh is throttled) |
+| `GET /api/hardware?source=&fresh=` | every tool's result plus `insights`, `health_score`, `root_cause`, `upgrades`, and latest `benchmark` |
 | `GET /api/cpu?source=` | lightweight live CPU metrics and recent usage history for the dashboard chart |
-| `GET /api/alerts?source=` | smart hardware alerts, recommendations, and `health_score` |
+| `GET /api/live?source=` | live CPU, RAM, storage, GPU, and battery metrics + RAM trend for Live Monitoring |
+| `GET /api/alerts?source=` | smart hardware alerts, `health_score`, `root_cause`, and `upgrades` |
+| `POST /api/benchmark?source=live` | run bounded CPU, memory, and isolated temp-file storage benchmarks (live host only) |
 | `GET /api/tools` | the allow-listed read-only tools |
 | `POST /api/chat` `{message, session_id?, source?, engine?}` | answer, `engine`, `note`, `elapsed_ms`, `tools[]` trace |
 | `POST /api/reset` `{session_id}` | forget a conversation |
@@ -131,14 +138,14 @@ Requests have a 20 s timeout; quota and transient errors retry with jittered bac
 | System | `/sys/class/dmi/id`, `/etc/os-release` → `/usr/lib/os-release` | `Win32_ComputerSystem`, `Win32_BIOS`, `Win32_OperatingSystem` |
 | Battery | `/sys/class/power_supply/BAT*` (energy or charge units, health, cycles) | `Win32_Battery`, `root\WMI` (`BatteryStatus`, `BatteryFullChargedCapacity`, `BatteryStaticData`, `BatteryCycleCount`) |
 
-Missing utilities or unsupported hardware sensors produce an explicit unavailable/not-installed field rather than estimated values. Parsers are pure functions validated against recorded outputs, including ARM, AMD, LPDDR/soldered RAM, VMs, legacy `free`, unusual `dmidecode` output, and Windows CIM/WMI payloads.
+Missing utilities or unsupported hardware sensors produce an explicit unavailable/not-installed field rather than estimated values. Parsers are pure functions validated against recorded outputs, including ARM, AMD, LPDDR/soldered RAM, VMs, legacy `free`, unusual `dmidecode` output, Windows CIM/WMI payloads, and cross-distro OS release metadata (tested with mocked fixtures for Ubuntu, Debian, Fedora, Arch Linux, and Linux Mint, plus live Debian `python:3.12-slim` Docker).
 
 ## Testing
 
 ```bash
 pip install -r requirements-dev.txt
-python -m pytest -q                                       # Linux: 184 passed, 3 skipped (in python:3.12-slim Docker)
-python -m pytest -q --ignore=tests/test_live_runner.py    # Windows: 180 passed
+python -m pytest -q                                       # Linux: 210 passed, 3 skipped (in python:3.12-slim Docker)
+python -m pytest -q --ignore=tests/test_live_runner.py    # Windows: 202 passed
 bash tests/e2e/run_e2e.sh                                 # 26 jsdom tests + 15 tests in real headless Chrome, against the real server
 python -m hwassist --selftest                             # real tools on this machine + real Gemini round trip (needs GEMINI_API_KEY)
 ```
