@@ -1,6 +1,6 @@
 # Linux Hardware Q&A Assistant
 
-Ask plain-language questions about **your own Linux laptop** ("Can I add more RAM, and how much?", "Is my SSD NVMe?", "and what about the GPU?") from a **web UI** or a **terminal chat**.
+Ask plain-language questions about **your own laptop (Linux or Windows)** ("Can I add more RAM, and how much?", "How much free space is on my C: drive?", "and what about the GPU?") from a **web UI** or a **terminal chat**.
 
 The LLM never guesses specs and never touches a shell. It can only call seven **read-only, allow-listed tools**; their output is parsed into structured JSON and the answer is written strictly from that JSON. When data is missing it says *"I can't determine that"* and why.
 
@@ -152,7 +152,7 @@ CI (`.github/workflows/ci.yml`) runs all of this on every push, builds the Docke
 
 The hosted site cannot read a visitor's laptop, so hosted defaults to the **recorded sample laptop** and refuses `live` access. The same code reads real hardware when run on your own machine.
 
-- **Render (Public Demo)**: New → Blueprint → pick the repo (`render.yaml`); optionally add `GEMINI_API_KEY` in the Render dashboard. Uses `HWA_HOSTED=1`, `HWA_DEFAULT_SOURCE=demo`, and `HWA_ALLOW_LIVE=0` so public visitors interact with clearly labelled **SAMPLE DATA** (never exposing the server's own host). Free instances sleep when idle, so the first request after a pause takes a few seconds.
+- **Render (Public Demo)**: Live at `https://hardware-assistant.onrender.com` (`render.yaml`). Uses `HWA_HOSTED=1`, `HWA_DEFAULT_SOURCE=demo`, and `HWA_ALLOW_LIVE=0` so public visitors interact with clearly labelled **HOSTED DEMO** / **SAMPLE DATA** (never exposing the server's own host). Interactive Swagger API docs are served at `/api/docs`. Free instances sleep when idle, so the first request after a pause takes a few seconds.
 - **Docker**:
   - Hosted/public demo mode (safe defaults): `docker build -t hwassist . && docker run -p 8000:8000 --env-file .env hwassist` (`HWA_HOSTED=1`, `HWA_ALLOW_LIVE=0`).
   - Local container mode: `docker compose up --build` (sets `HWA_HOSTED=0`, `HWA_ALLOW_LIVE=1`, `HWA_DEFAULT_SOURCE=live`). Note: on **Windows with Docker Desktop**, containers run inside a WSL2 Linux VM, so `live` sees virtualized VM hardware (Virtual Disk, Basic Render Driver, VM-capped RAM, no physical Wi-Fi/DMI) rather than bare-metal laptop hardware. For full real hardware detection, run `python -m hwassist serve` natively on Linux.

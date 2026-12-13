@@ -197,9 +197,12 @@
     const src = state.status && state.status.sources.find((x) => x.id === payload.source);
     const isLive = payload.source === "live";
     const badge = $("hw-badge");
+    const s = state.status;
     badge.hidden = false;
     badge.dataset.kind = isLive ? "live" : "sample";
-    badge.textContent = isLive ? (state.status && state.status.in_docker ? "DOCKER VM" : "LIVE HOST") : "SAMPLE DATA";
+    badge.textContent = isLive
+      ? (s && s.in_docker ? "DOCKER VM" : (s && s.in_wsl ? "WSL" : "LIVE HOST"))
+      : (s && s.hosted ? "HOSTED DEMO" : "SAMPLE DATA");
     const noteEl = $("hw-note");
     if (isLive && state.status && state.status.environment_note) {
       noteEl.textContent = state.status.environment_note;
@@ -233,7 +236,9 @@
     const s = state.status; if (!s) return;
     const src = s.sources.find((x) => x.id === state.source);
     const eng = engineUsed && engineUsed !== "safety filter" ? engineUsed : (state.engine === "offline" || !s.gemini_configured ? "offline" : "gemini");
-    const kind = state.source === "live" ? (s.in_docker ? "Live (Docker VM)" : "Live hardware") : "Sample data";
+    const kind = state.source === "live"
+      ? (s.in_docker ? "Live (Docker VM)" : (s.in_wsl ? "Live (WSL)" : "Live host"))
+      : (s.hosted ? "Hosted demo" : "Sample data");
     $("subtitle").textContent = `Ready · ${kind}: ${src ? src.label : ""} · ${eng === "gemini" ? `Gemini (${s.model})` : "offline engine"}`;
     $("subtitle").dataset.state = "ok"; updateDemoLink();
     $("privacy").textContent = state.engine === "offline" ? "Offline only: nothing leaves this machine. Read-only: the assistant can look at your hardware, never change it."
