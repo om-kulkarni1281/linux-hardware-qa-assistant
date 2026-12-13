@@ -74,10 +74,10 @@ Other options: `--demo` (recorded sample laptop), `--backend offline`, `--trace`
 
 Design: a warm editorial look (paper background, navy ink, orange accents) with a **Source** card showing the active hardware readings and a dark **Conversation** card. Fonts (Instrument Sans / Instrument Serif, SIL OFL) are self-hosted, so the page makes no external requests.
 
-- **Source card**: shows the environment badge (`LIVE HOST`, `DOCKER VM`, `WSL`, `SAMPLE DATA`, or `HOSTED DEMO`), detected OS and machine model, **Export JSON** / **Copy Specs** actions, **Smart Insights** alerts/recommendations, and spec-sheet cards for system, CPU (with live-updating usage chart), memory (installed/used/available meter and slots), storage (physical disks, partitions, and low-space warnings), graphics, network, and battery (charge meter, health, and wear level). Each card has an **Ask** button that sends a matching question.
-- **Chat**: follow-ups work; each answer shows the engine that produced it, response time, a **Copy** button and an expandable list of the tool calls behind it. Enter sends, Shift+Enter adds a line, ↑ recalls earlier questions, `/` focuses the box.
+- **Source card**: shows the environment badge (`LIVE HOST`, `DOCKER VM`, `WSL`, `SAMPLE DATA`, or `HOSTED DEMO`), detected OS and machine model, **Copy Specs** action, **Smart Insights** alerts/recommendations, and spec-sheet cards for system, CPU (with live-updating usage chart), memory (installed/used/available meter and slots), storage (physical disks, partitions, and low-space warnings), graphics, network, and battery (charge meter, health, and wear level). Each card has an **Ask** button that sends a matching question.
+- **Chat**: follow-ups work; each answer includes a bottom-right copy icon button. Enter sends, Shift+Enter adds a line, ↑ recalls earlier questions, `/` focuses the box.
 - **Data source** (top right, with a **Read hardware** button that refreshes on demand and smooth-scrolls to the conversation): *This laptop (live)* · *Sample ThinkPad (recorded data)*.
-- **Engine**: *Gemini (API + automatic offline fallback)* · *Offline only (local hardware data)*.
+- **Response Mode**: *AI Assistant (Automatic)* (Gemini function calling with automatic offline fallback) · *Offline Mode* (answers locally using detected hardware data).
 - Loading skeletons, input locking while busy, friendly errors with **Try again**, offline-browser banner, light / dark theme toggle (remembered), responsive layout (tabs on phones), keyboard and screen-reader friendly, no external fonts, scripts or requests.
 
 ## API
