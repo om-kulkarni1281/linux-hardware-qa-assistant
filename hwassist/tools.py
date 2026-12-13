@@ -300,10 +300,21 @@ def system_info(runner, args):
             break
         except ToolUnavailable:
             continue
+    os_name = (
+        osr.get("PRETTY_NAME")
+        or " ".join(x for x in (osr.get("NAME"), osr.get("VERSION") or osr.get("VERSION_ID")) if x)
+        or osr.get("ID")
+        or None
+    )
     out = {
         "machine": {"vendor": rd(d + "sys_vendor"), "model": rd(d + "product_version") or rd(d + "product_name"),
                     "product_code": rd(d + "product_name"), "bios_version": rd(d + "bios_version"), "bios_date": rd(d + "bios_date")},
-        "os": {"name": osr.get("PRETTY_NAME"), "kernel": rd("/proc/sys/kernel/osrelease")},
+        "os": {
+            "name": os_name,
+            "distro": osr.get("ID"),
+            "version": osr.get("VERSION_ID") or osr.get("VERSION"),
+            "kernel": rd("/proc/sys/kernel/osrelease"),
+        },
     }
     if not any(out["machine"].values()) and not any(out["os"].values()):
         raise ToolError("no system identification data readable")
