@@ -35,6 +35,7 @@ from pydantic import BaseModel, Field
 from . import __version__
 from .agent import Agent
 from .backends import OfflineBackend
+from .benchmark import get_latest_benchmark, run_benchmarks, set_latest_benchmark
 from .cli import build_agent
 from .executor import FixtureRunner, LiveRunner, make_live_runner
 from .fixtures import SAMPLE_LAPTOP
@@ -252,7 +253,18 @@ def hardware(request: Request, source: SourceId = "live", fresh: bool = False):
         "insights": analyze_hardware(tools_out),
         "health_score": compute_health_score(tools_out),
         "root_cause": analyze_root_causes(tools_out),
+        "benchmark": get_latest_benchmark(source),
     }
+
+
+@app.post("/api/benchmark")
+def benchmark(request: Request, source: SourceId = "live"):
+    _rate_limit(request, "bench", 6)
+    if source != "live" or not SOURCES[source]["available"]:
+        raise HTTPException(403, "Benchmarks only run on live host hardware (unavailable on sample/hosted demo).")
+    res = run_benchmarks()
+    set_latest_benchmark(source, res)
+    return {"source": source, "generated_at": int(time.time()), "benchmark": res}
 
 
 @app.get("/api/alerts")
@@ -269,7 +281,18 @@ def alerts(request: Request, source: SourceId = "live"):
         **analyze_hardware(tools_out),
         "health_score": compute_health_score(tools_out),
         "root_cause": analyze_root_causes(tools_out),
+        "benchmark": get_latest_benchmark(source),
     }
+
+
+@app.post("/api/benchmark")
+def benchmark(request: Request, source: SourceId = "live"):
+    _rate_limit(request, "bench", 6)
+    if source != "live" or not SOURCES[source]["available"]:
+        raise HTTPException(403, "Benchmarks only run on live host hardware (unavailable on sample/hosted demo).")
+    res = run_benchmarks()
+    set_latest_benchmark(source, res)
+    return {"source": source, "generated_at": int(time.time()), "benchmark": res}
 
 
 @app.get("/api/cpu")

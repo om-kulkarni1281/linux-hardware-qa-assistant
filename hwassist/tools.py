@@ -384,6 +384,24 @@ def root_cause_info(runner, _args: Dict[str, Any]) -> Dict[str, Any]:
     return analyze_root_causes(_hardware_snapshot(runner))
 
 
+def benchmark_results_info(runner, _args: Dict[str, Any]) -> Dict[str, Any]:
+    """Return the latest recorded CPU, memory, and storage benchmark results (never invents data)."""
+    from .benchmark import get_latest_benchmark
+    source = getattr(runner, "name", "live")
+    if source != "live":
+        return {
+            "available": False,
+            "note": "Benchmarks only run on live host hardware (not on recorded sample data).",
+        }
+    latest = get_latest_benchmark(source)
+    if not latest:
+        return {
+            "available": False,
+            "note": "No benchmark has been run yet. Click 'Start Benchmark' in the Source panel to run a quick CPU, memory, and storage test.",
+        }
+    return {"available": True, **latest}
+
+
 _NONE = {"properties": {}}
 TOOLS: List[Tool] = [
     Tool("get_cpu_info", "CPU model, physical cores, logical CPUs/threads, live usage %, per-core usage, current/min/max clock speeds, temperature (if exposed), caches, architecture.", _NONE, cpu_info, 2),
@@ -400,6 +418,7 @@ TOOLS: List[Tool] = [
     Tool("get_battery_info", "Battery charge, charging status, cycle count, design/full charge capacity (mWh), health percentage and wear level.", _NONE, battery_info, 20),
     Tool("get_health_score", "Overall Hardware Health Score (0-100), category (Excellent/Good/Fair/Needs Attention), per-component breakdown, positive/negative factors, and unmeasured metric limitations.", _NONE, health_score_info, 10),
     Tool("get_root_cause_analysis", "Correlated Hardware Root Cause Analysis: identifies bottlenecks (CPU, RAM, storage, GPU, battery, thermals), severity, confidence, confirmed vs possible causes, and recommendations.", _NONE, root_cause_info, 10),
+    Tool("get_benchmark_results", "Latest measured CPU, memory, and storage benchmark throughput, execution time, test conditions, and limitations (if a benchmark has been run).", _NONE, benchmark_results_info, 2),
 ]
 TOOL_MAP = {t.name: t for t in TOOLS}
 

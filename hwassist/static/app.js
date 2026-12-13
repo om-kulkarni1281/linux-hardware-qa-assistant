@@ -327,6 +327,54 @@
     return card;
   }
 
+  function buildBenchmarkCard(bench, source) {
+    const askBtn = el("button", { type: "button", class: "ask", text: "Ask", "aria-label": "Ask about benchmark results" });
+    askBtn.onclick = () => { switchTab("chat"); ask("Explain my benchmark results."); };
+    const card = el("div", { class: "card", id: "benchmark-card" },
+      el("div", { class: "card-head" }, icon("cpu"), el("h3", { text: "Benchmark" }), askBtn));
+    const renderBody = (b) => {
+      card.querySelectorAll(".bench-body").forEach((n) => n.remove());
+      const wrap = el("div", { class: "bench-body" });
+      if (source !== "live") {
+        wrap.append(el("p", { class: "insight-msg", text: "Benchmarks only run on live host hardware." }));
+        card.append(wrap);
+        return;
+      }
+      const btn = el("button", { type: "button", class: "chip-btn", id: "run-bench", text: b ? "Re-run Benchmark" : "Start Benchmark" });
+      btn.onclick = async () => {
+        btn.disabled = true; btn.textContent = "Running…";
+        try {
+          const r = await api(`/api/benchmark?source=${encodeURIComponent(state.source)}`, { method: "POST" }, 30000);
+          renderBody(r.benchmark);
+        } catch (e) {
+          btn.disabled = false; btn.textContent = "Start Benchmark";
+          wrap.append(el("p", { class: "insight-msg bad", text: e.message }));
+        }
+      };
+      wrap.append(el("div", { class: "prov-actions" }, btn));
+      if (b && b.results) {
+        for (const k of ["cpu", "memory", "storage"]) {
+          const item = b.results[k];
+          if (!item) continue;
+          const val = item.ok ? `${item.measured} (${item.execution_time_ms} ms)` : (item.error || "unavailable");
+          wrap.append(el("div", { class: `row${item.ok ? "" : " bad"}` },
+            el("span", { class: "k", text: item.name.replace(" Benchmark", "") }),
+            el("span", { class: "lead", "aria-hidden": "true" }),
+            el("span", { class: "v", text: val })));
+          if (item.conditions) wrap.append(el("p", { class: "insight-msg", text: item.conditions }));
+        }
+        if (b.timestamp) wrap.append(el("p", { class: "insight-msg", text: `Measured: ${b.timestamp}` }));
+      } else if (b && !b.ok && b.error) {
+        wrap.append(el("p", { class: "insight-msg bad", text: b.error }));
+      } else {
+        wrap.append(el("p", { class: "insight-msg", text: "Run a quick bounded CPU, memory, and storage test." }));
+      }
+      card.append(wrap);
+    };
+    renderBody(bench);
+    return card;
+  }
+
   function buildRootCauseCard(rca) {
     const askBtn = el("button", { type: "button", class: "ask", text: "Ask", "aria-label": "Ask about root cause analysis" });
     askBtn.onclick = () => { switchTab("chat"); ask("Why might my laptop be slow? Run a root cause analysis."); };
@@ -443,6 +491,7 @@
     if (payload.health_score) body.append(buildHealthScoreCard(payload.health_score));
     if (payload.insights) body.append(buildInsightsCard(payload.insights));
     if (payload.root_cause) body.append(buildRootCauseCard(payload.root_cause));
+    body.append(buildBenchmarkCard(payload.benchmark || null, payload.source));
     const cpuR = payload.tools && payload.tools.get_cpu_info;
     if (cpuR && cpuR.ok && cpuR.data && cpuR.data.usage_percent != null) {
       state.cpuHistory.push(cpuR.data.usage_percent);

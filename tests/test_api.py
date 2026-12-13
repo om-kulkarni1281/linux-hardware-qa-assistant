@@ -37,7 +37,7 @@ def test_index_and_static_assets(c):
 
 def test_tools_listing_is_read_only(c):
     names = [t["name"] for t in c.get("/api/tools").json()]
-    assert len(names) == 9 and all(n.startswith("get_") for n in names)
+    assert len(names) == 10 and all(n.startswith("get_") for n in names)
 
 
 def test_hardware_demo_all_tools_ok(c):

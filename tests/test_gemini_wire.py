@@ -87,7 +87,7 @@ def test_full_tool_calling_round_trip_over_http(fake):
     # request 1: system prompt, 7 read-only tools, forced tool use, user text
     assert "read-only" in r1["systemInstruction"]["parts"][0]["text"] and "Environment" not in r1["systemInstruction"]["parts"][0]["text"]
     names = [d["name"] for d in r1["tools"][0]["functionDeclarations"]]
-    assert len(names) == 9 and all(n.startswith("get_") for n in names)
+    assert len(names) == 10 and all(n.startswith("get_") for n in names)
     storage = next(d for d in r1["tools"][0]["functionDeclarations"] if d["name"] == "get_storage_info")
     assert storage["parameters"]["properties"]["device"]["type"] == "STRING"
     assert "parameters" not in next(d for d in r1["tools"][0]["functionDeclarations"] if d["name"] == "get_cpu_info")

@@ -14,6 +14,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
+from .benchmark import format_benchmark_text
 from .guard import HELP
 from .insights import analyze_hardware, format_health_score_text, format_root_cause_text
 from .tools import TOOLS
@@ -197,6 +198,7 @@ _TOPICS = [
     ("get_system_info", r"\b(model|bios|distro|kernel|linux|windows|os|manufacturer|vendor|machine|laptop)\b"),
 ]
 _OVERVIEW = r"\b(specs?|overview|everything|summary|summari[sz]e|all hardware)\b"
+_BENCH_Q = re.compile(r"\b(benchmarks?|cpu\s+perform\w*|storage\s+perform\w*|memory\s+perform\w*|disk\s+speed|read/write\s+speed|throughput)\b", re.I)
 _RCA_Q = re.compile(r"\b(root\s*cause|diagnos\w*|bottleneck\w*|slow(?:ing|down)?|sluggish|lag(?:ging)?|freez(?:ing|e)|overheat\w*|why\s+(?:is|might)\s+(?:my\s+)?(?:laptop|pc|system|computer)\b.*\b(?:slow|lag|hot|struggl))\b", re.I)
 _HEALTH_Q = re.compile(r"\b(health\s*score|hardware\s*health|system\s*health|overall\s*health|needs?\s*attention|improve\b.*\bhealth|score\s*(is\s*)?(low|high|bad|good))\b", re.I)
 _ALERT_Q = re.compile(r"\b(alerts?|warnings?|recommendations?|insights?|health check|issues?|problems?|recommend)\b", re.I)
@@ -389,6 +391,8 @@ _RENDER = {"get_cpu_info": ("the CPU", _r_cpu), "get_memory_info": ("memory deta
 def route_topics(text: str) -> List[str]:
     """Which tools does this question obviously need? (used to force tool use with Gemini)"""
     low = text.lower()
+    if _BENCH_Q.search(low):
+        return ["get_benchmark_results"]
     if _RCA_Q.search(low):
         return ["get_root_cause_analysis"]
     if _HEALTH_Q.search(low):
@@ -418,7 +422,10 @@ class OfflineBackend:
     def start_turn(self, text: str, force_tools=None) -> Reply:
         low = self._q = text.lower()
         self._mode = ""
-        if _RCA_Q.search(low):
+        if _BENCH_Q.search(low):
+            self._mode = "benchmark"
+            calls = [("get_benchmark_results", {})]
+        elif _RCA_Q.search(low):
             self._mode = "root_cause"
             calls = [("get_root_cause_analysis", {})]
         elif _HEALTH_Q.search(low):
@@ -444,6 +451,11 @@ class OfflineBackend:
         return Reply(tool_calls=calls)
 
     def submit_tool_results(self, results):
+        if self._mode == "benchmark":
+            r = results[0][1] if results else {}
+            if not r.get("ok"):
+                return Reply(text=_fail("the benchmark results", r))
+            return Reply(text=format_benchmark_text(r["data"]))
         if self._mode == "root_cause":
             r = results[0][1] if results else {}
             if not r.get("ok"):

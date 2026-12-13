@@ -55,7 +55,7 @@ def make(script):
 def test_declarations_match_tools():
     b = GeminiBackend("fake")
     decls = {d.name: d for d in b.config.tools[0].function_declarations}
-    assert len(decls) == 9 and decls["get_cpu_info"].parameters is None  # empty OBJECT schemas are rejected by Gemini
+    assert len(decls) == 10 and decls["get_cpu_info"].parameters is None  # empty OBJECT schemas are rejected by Gemini
     assert "device" in decls["get_storage_info"].parameters.properties
     assert b.config.automatic_function_calling.disable is True  # we run tools ourselves, behind the allow-list
 
