@@ -96,11 +96,11 @@ await test("end to end in a real browser: Enter sends, answer renders, follow-up
   assert.equal(await p.$eval("#empty", (e) => e.hidden), true); await p.close();
 });
 
-await test("'Use this laptop' / 'Try the sample laptop' link flips the source and reloads readings", async () => {
+await test("source dropdown flips between live and sample laptop and reloads readings", async () => {
   const p = await page({ source: "live" });
-  assert.match(await p.$eval("#use-demo", (e) => e.textContent), /sample laptop/);
-  await p.click("#use-demo"); await p.waitForFunction(() => /Sample ThinkPad/.test(document.getElementById("hw-label").textContent));
-  assert.match(await p.$eval("#use-demo", (e) => e.textContent), /Use this laptop/); await p.close();
+  await p.select("#source", "demo");
+  await p.waitForFunction(() => /Sample ThinkPad/.test(document.getElementById("hw-label").textContent));
+  assert.match(await p.$eval("#hw-badge", (e) => e.textContent), /SAMPLE DATA/); await p.close();
 });
 
 await test("live source reads this machine in a real browser and answers from it", async () => {
@@ -109,12 +109,15 @@ await test("live source reads this machine in a real browser and answers from it
   assert.match(await ask(p, "what cpu do I have"), /Your CPU is/); await p.close();
 });
 
-await test("theme toggle cycles auto -> light -> dark and really changes colours", async () => {
+await test("theme toggle switches light -> dark -> light and really changes colours", async () => {
   const p = await page({ scheme: "light" });
   const bg = () => p.$eval("body", (e) => getComputedStyle(e).backgroundColor);
-  const light = await bg(); await p.click("#theme"); await p.click("#theme");
+  const light = await bg(); await p.click("#theme");
   assert.equal(await p.evaluate(() => document.documentElement.dataset.theme), "dark");
-  assert.notEqual(await bg(), light); await p.close();
+  assert.notEqual(await bg(), light);
+  await p.click("#theme");
+  assert.equal(await p.evaluate(() => document.documentElement.dataset.theme), "light");
+  await p.close();
 });
 
 await test("keyboard: '/' focuses the question box without typing; the skip link is first in tab order", async () => {
