@@ -157,7 +157,11 @@ def test_frontend_code_stays_csp_safe():
     """Our CSP forbids inline styles/scripts: guard against the patterns that silently break under it."""
     import pathlib, re
     root = pathlib.Path(web.STATIC)
-    js, html, css = (root / "app.js").read_text(), (root / "index.html").read_text(), (root / "styles.css").read_text()
+    js, html, css = (
+        (root / "app.js").read_text(encoding="utf-8"),
+        (root / "index.html").read_text(encoding="utf-8"),
+        (root / "styles.css").read_text(encoding="utf-8"),
+    )
     assert "innerHTML" not in js and "insertAdjacentHTML" not in js and "eval(" not in js
     assert not re.search(r'style\s*:\s*[`"\']', js) and 'setAttribute("style"' not in js  # use el.style.prop = ...
     assert 'href="data:' not in html and 'src="data:' not in html  # data: URIs are blocked by default-src 'self'
