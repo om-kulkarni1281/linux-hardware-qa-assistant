@@ -223,12 +223,20 @@
   }
   const setBusyAsk = (b) => document.querySelectorAll(".ask").forEach((x) => (x.disabled = b));
 
-  async function loadHardware(fresh = false) {
+  async function loadHardware(fresh = false, scrollToChat = false) {
     const btn = $("refresh"); btn.disabled = true; btn.textContent = "Reading…"; $("hw-time").textContent = "Reading hardware…";
     if (fresh || !$("hw-body").querySelector(".card")) $("hw-body").replaceChildren(...[0, 1, 2, 3].map(() => el("div", { class: "skeleton" })));
-    try { renderHardware(await api(`/api/hardware?source=${encodeURIComponent(state.source)}${fresh ? "&fresh=true" : ""}`)); }
+    try {
+      renderHardware(await api(`/api/hardware?source=${encodeURIComponent(state.source)}${fresh ? "&fresh=true" : ""}`));
+      if (scrollToChat) {
+        switchTab("chat");
+        const chatEl = $("chat");
+        if (chatEl && typeof chatEl.scrollIntoView === "function") chatEl.scrollIntoView({ behavior: "smooth", block: "start" });
+        if (!state.busy && q() && !q().disabled) q().focus({ preventScroll: true });
+      }
+    }
     catch (e) {
-      const retry = el("button", { type: "button", class: "ghost", text: "Try again" }); retry.onclick = () => loadHardware(true);
+      const retry = el("button", { type: "button", class: "ghost", text: "Try again" }); retry.onclick = () => loadHardware(true, scrollToChat);
       $("hw-body").replaceChildren(el("p", { class: "muted", text: e.message }), retry); $("hw-time").textContent = "";
       $("hw-label").textContent = "Couldn't read hardware";
     } finally { btn.disabled = false; btn.textContent = "Read hardware"; }
@@ -281,7 +289,7 @@
     if (e.key === "/" && !/^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName || "")) { e.preventDefault(); switchTab("chat"); q().focus(); }
   });
   $("new-chat").addEventListener("click", () => newChat());
-  $("refresh").addEventListener("click", () => loadHardware(true));
+  $("refresh").addEventListener("click", () => loadHardware(true, true));
   if ($("export-hw")) $("export-hw").addEventListener("click", () => {
     if (!state.lastHardware) return;
     const blob = new Blob([JSON.stringify(state.lastHardware, null, 2)], { type: "application/json" });

@@ -259,5 +259,27 @@ await test("source badge reflects SAMPLE DATA vs LIVE HOST and export button app
   assert.equal($(w, "export-hw").hidden, false);
 });
 
+await test("Read hardware button smooth-scrolls to chat and focuses input on success, not on failure", async () => {
+  const w = await open(); await ready(w);
+  let scrolled = null;
+  $(w, "chat").scrollIntoView = (opts) => { scrolled = opts; };
+  w.document.body.dataset.tab = "hw";
+  $(w, "refresh").click();
+  await until(() => !$(w, "refresh").disabled, "refresh done");
+  assert.equal(w.document.body.dataset.tab, "chat");
+  assert.equal(scrolled && scrolled.behavior, "smooth");
+  assert.equal(w.document.activeElement, $(w, "q"));
+
+  let failNext = true;
+  const w2 = await open((real) => (u, o) => (String(u).includes("/api/hardware") && String(u).includes("fresh=true") && failNext)
+    ? Promise.reject(new TypeError("down")) : real(new URL(u, BASE), o));
+  await ready(w2);
+  let scrolled2 = null;
+  $(w2, "chat").scrollIntoView = (opts) => { scrolled2 = opts; };
+  $(w2, "refresh").click();
+  await until(() => /Can't reach/.test($(w2, "hw-body").textContent), "refresh failed");
+  assert.equal(scrolled2, null);
+});
+
 console.log(failures ? `\n${failures} FAILED` : "\nAll frontend E2E tests passed");
 process.exit(failures ? 1 : 0);
