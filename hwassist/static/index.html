@@ -4,21 +4,40 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="light dark">
-  <title>Hardware Assistant: ask your laptop</title>
-  <meta name="description" content="Ask questions about your Linux laptop's hardware in plain language. Read-only tools; every answer comes from real system readings.">
+  <title>Hardware Assistant</title>
+  <meta name="description" content="Ask questions about your laptop's hardware in plain language using read-only system tools.">
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
   <link rel="preload" href="/static/fonts/instrument-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/static/styles.css">
 </head>
-<body data-tab="chat">
+<body data-tab="chat" data-sidebar="open">
   <a class="skip" href="#q">Skip to the question box</a>
 
   <header class="site">
-    <div class="wrap bar">
-      <a class="brand" href="/" aria-label="Hardware Assistant, home">
-        <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M7 25V15M16 25V6M25 25v-8"/></svg>
-        <span class="wordmark">hardware assistant<b>.</b></span>
-      </a>
+    <div class="bar">
+      <div class="bar-left">
+        <button id="toggle-hw" type="button" class="icon-btn" aria-label="Toggle hardware sidebar" aria-expanded="true" title="Toggle hardware sidebar">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4z M9 5v14"/></svg>
+        </button>
+        <a class="brand" href="/" aria-label="Hardware Assistant, home">
+          <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M7 25V15M16 25V6M25 25v-8"/></svg>
+          <span class="wordmark">hardware assistant<b>.</b></span>
+        </a>
+      </div>
+
+      <div class="bar-controls">
+        <div class="ctrl-group">
+          <label class="sr-only" for="source">Data source</label>
+          <select id="source" disabled aria-label="Data source"></select>
+          <button id="refresh" type="button" class="cta-sm" title="Re-read hardware">Refresh</button>
+        </div>
+        <div class="ctrl-group">
+          <label class="sr-only" for="engine">Engine</label>
+          <select id="engine" disabled aria-label="Engine"></select>
+        </div>
+        <span id="help" class="help-inline" hidden><span id="help-pre"></span> <button id="use-demo" type="button" class="link" data-target="demo">Sample</button></span>
+      </div>
+
       <nav class="site-nav" aria-label="Site">
         <a href="/api/docs">API docs</a>
         <button id="theme" type="button" class="icon-btn" aria-label="Theme: automatic" title="Theme: automatic"></button>
@@ -26,82 +45,57 @@
     </div>
   </header>
 
-  <main class="wrap">
-    <section class="hero">
-      <div class="hero-copy">
-        <p class="eyebrow"><i aria-hidden="true"></i>Linux hardware workspace</p>
-        <h1>Ask your <em>laptop.</em></h1>
-        <p class="lede">Ask about your CPU, memory, storage, graphics and battery in plain language, and check every answer against the real system reading.</p>
-      </div>
-
-      <div class="hero-controls">
-        <label class="field-label" for="source">Data source</label>
-        <div class="field">
-          <svg class="field-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10v10H7z M10 3v4 M14 3v4 M10 17v4 M14 17v4 M3 10h4 M3 14h4 M17 10h4 M17 14h4"/></svg>
-          <select id="source" disabled></select>
-          <button id="refresh" type="button" class="cta">Read hardware</button>
-        </div>
-        <p id="help" class="help small"><span id="help-pre">Need a sample?</span> <button id="use-demo" type="button" class="link" data-target="demo">Try the sample laptop</button></p>
-        <div class="engine-row">
-          <label for="engine">Engine</label>
-          <select id="engine" disabled></select>
-        </div>
-      </div>
-    </section>
-
+  <main class="shell">
     <div id="banner" role="alert" hidden></div>
 
     <nav class="tabs" aria-label="Sections">
-      <button type="button" data-tab="chat" aria-pressed="true">Conversation</button>
-      <button type="button" data-tab="hw" aria-pressed="false">Source</button>
+      <button type="button" data-tab="chat" aria-pressed="true">Chat</button>
+      <button type="button" data-tab="hw" aria-pressed="false">Hardware</button>
     </nav>
 
     <div class="workspace">
-      <section id="hw" class="source" aria-labelledby="hw-title">
+      <aside id="hw" class="source" aria-labelledby="hw-title">
         <div class="card-top">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l9 5-9 5-9-5 9-5z M3 13l9 5 9-5 M3 17.5l9 5 9-5" transform="translate(0 -2)"/></svg>
-          <h2 id="hw-title">Source</h2>
+          <h2 id="hw-title">Hardware</h2>
           <span id="hw-badge" class="source-badge" hidden></span>
         </div>
         <div class="prov">
           <p id="hw-label" class="prov-title">Reading hardware…</p>
-          <p id="hw-desc" class="muted small"></p>
+          <p id="hw-desc" class="muted small" hidden></p>
           <p id="hw-note" class="prov-note small" hidden></p>
           <p id="hw-time" class="muted small"></p>
         </div>
         <div id="hw-body" aria-live="polite"></div>
-      </section>
+      </aside>
 
       <section id="chat" class="convo" aria-label="Conversation">
         <header class="convo-head">
-          <div class="tile" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M10 22V13M16 22V9M22 22v-6"/></svg></div>
-          <div class="convo-title">
-            <p class="eyebrow-sm">Hardware assistant</p>
-            <h2>Conversation</h2>
-          </div>
-          <button id="new-chat" type="button" class="ghost-light">New chat</button>
+          <p id="subtitle" class="status" data-state="busy">Connecting…</p>
+          <button id="new-chat" type="button" class="ghost-btn">New chat</button>
         </header>
-        <p id="subtitle" class="status" data-state="busy">Connecting…</p>
 
         <div id="log" role="log" aria-live="polite" aria-relevant="additions">
           <div id="empty" class="empty">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 0 1-11.6 7.1L4 20l1-4A8 8 0 1 1 20 12z"/></svg>
-            <h3>Start with a question.</h3>
-            <p class="muted">Answers come from real system readings, never guesses. Follow-up questions work.</p>
+            <div class="empty-tile" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M10 22V13M16 22V9M22 22v-6"/></svg></div>
+            <h1>Hardware Assistant</h1>
+            <p class="muted small">Ask about CPU, RAM, storage, GPU, network, or battery.</p>
             <div id="suggest" class="chips" aria-label="Suggested questions"></div>
           </div>
         </div>
 
         <form id="form" autocomplete="off">
           <div class="composer">
-            <textarea id="q" rows="1" maxlength="500" placeholder="Ask about CPU, RAM, storage, GPU, battery…" aria-label="Your question" aria-describedby="hint"></textarea>
+            <textarea id="q" rows="1" maxlength="500" placeholder="Ask about your CPU, RAM, C: drive space, GPU, battery…" aria-label="Your question" aria-describedby="hint"></textarea>
             <button id="send" type="submit" aria-label="Send question">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h13M13 6l6 6-6 6"/></svg>
             </button>
           </div>
-          <p id="hint" class="hint small muted"><span>Enter to send · Shift+Enter for a new line · ↑ recalls your last question</span><span id="count" aria-hidden="true"></span></p>
+          <p id="hint" class="hint small muted">
+            <span id="privacy">Read-only · Enter to send · Shift+Enter for newline</span>
+            <span id="count" aria-hidden="true"></span>
+          </p>
         </form>
-        <p class="foot small muted"><span id="privacy">Read-only: the assistant can look at your hardware, never change it.</span></p>
       </section>
     </div>
   </main>
