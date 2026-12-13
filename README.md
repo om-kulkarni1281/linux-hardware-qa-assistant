@@ -22,7 +22,8 @@ Terminal CLI ──────────────────────�
                                          ▼
                       executor.py  ALLOW-LIST · shell=False · no $PATH · timeout · output cap · scrubbed env
                                          ▼
-                      lscpu · lsblk · free · lspci · nvidia-smi · sudo -n dmidecode -t memory · /proc · /sys
+                      Linux:   lscpu · lsblk · free · lspci · nvidia-smi · sudo -n dmidecode -t memory · /proc · /sys
+                      Windows: Win32 CIM/WMI · kernel32 / ntdll / powrprof · nvidia-smi (when present)
 ```
 
 ## Quick start (Linux)
@@ -71,20 +72,22 @@ Other options: `--demo` (recorded sample laptop), `--backend offline`, `--trace`
 
 <p align="center"><img src="docs/screenshots/ui-desktop-dark.png" alt="Dark theme" width="49%"> <img src="docs/screenshots/ui-mobile.png" alt="Phone layout" width="22%"></p>
 
-Design: a warm editorial look (paper background, navy ink, one orange action, an italic serif accent) with a **Source** card that shows exactly what was read and a dark **Conversation** card. Fonts (Instrument Sans / Instrument Serif, SIL OFL) are self-hosted, so the page makes no external requests.
+Design: a warm editorial look (paper background, navy ink, orange accents) with a **Source** card showing the active hardware readings and a dark **Conversation** card. Fonts (Instrument Sans / Instrument Serif, SIL OFL) are self-hosted, so the page makes no external requests.
 
-- **Source card**: shows which data source was read, how, and when, then spec-sheet cards for system, CPU, memory (with usage meter and slots), storage, graphics, network and battery (charge meter, health). Each card has an **Ask** button that sends the matching question.
+- **Source card**: shows the environment badge (`LIVE HOST`, `DOCKER VM`, `WSL`, `SAMPLE DATA`, or `HOSTED DEMO`), detected OS and machine model, **Export JSON** / **Copy Specs** actions, **Smart Insights** alerts/recommendations, and spec-sheet cards for system, CPU (with live-updating usage chart), memory (installed/used/available meter and slots), storage (physical disks, partitions, and low-space warnings), graphics, network, and battery (charge meter, health, and wear level). Each card has an **Ask** button that sends a matching question.
 - **Chat**: follow-ups work; each answer shows the engine that produced it, response time, a **Copy** button and an expandable list of the tool calls behind it. Enter sends, Shift+Enter adds a line, ↑ recalls earlier questions, `/` focuses the box.
-- **Data source** (top right, with a **Read hardware** button that re-reads on demand): *This laptop (live)* · *Sample ThinkPad (recorded)* · *Sample ThinkPad, no sudo rule* (demonstrates the permission fallback).
-- **Engine**: *Gemini with offline fallback* · *Offline only* (nothing leaves the machine). A privacy line always states what is sent where.
-- Loading skeletons, input locking while busy, friendly errors with **Try again**, offline-browser banner, light / dark / auto theme (remembered), responsive layout (tabs on phones), keyboard and screen-reader friendly, no external fonts, scripts or requests.
+- **Data source** (top right, with a **Read hardware** button that refreshes on demand and smooth-scrolls to the conversation): *This laptop (live)* · *Sample ThinkPad (recorded data)*.
+- **Engine**: *Gemini (API + automatic offline fallback)* · *Offline only (local hardware data)*.
+- Loading skeletons, input locking while busy, friendly errors with **Try again**, offline-browser banner, light / dark theme toggle (remembered), responsive layout (tabs on phones), keyboard and screen-reader friendly, no external fonts, scripts or requests.
 
 ## API
 
 | Method & path | Purpose |
 |---|---|
-| `GET /api/status` | version, sources (with availability reason), engines, privacy statement |
-| `GET /api/hardware?source=&fresh=` | every tool's result for the dashboard (refresh is throttled) |
+| `GET /api/status` | version, environment mode, sources (with availability reason), engines, privacy statement |
+| `GET /api/hardware?source=&fresh=` | every tool's result plus `insights` for the dashboard (refresh is throttled) |
+| `GET /api/cpu?source=` | lightweight live CPU metrics and recent usage history for the dashboard chart |
+| `GET /api/alerts?source=` | smart hardware alerts and recommendations |
 | `GET /api/tools` | the allow-listed read-only tools |
 | `POST /api/chat` `{message, session_id?, source?, engine?}` | answer, `engine`, `note`, `elapsed_ms`, `tools[]` trace |
 | `POST /api/reset` `{session_id}` | forget a conversation |
@@ -116,25 +119,26 @@ Requests have a 20 s timeout; quota and transient errors retry with jittered bac
 
 ## Compatibility
 
-| Area | Sources, in fallback order |
-|---|---|
-| CPU | `lscpu` → `/proc/cpuinfo`; max clock from cpufreq if `lscpu` omits it (ARM/SBC) |
-| Memory | `free -b` → `/proc/meminfo`; slots and max via `sudo -n dmidecode -t memory` |
-| Storage | `lsblk -J` (full columns) → `lsblk -J` (basic columns) |
-| GPU | `lspci -mm` (+ `nvidia-smi`) → `/sys/class/drm` vendor/device ids |
-| Network | `lspci -mm` → interface names from `/sys/class/net` (no MAC addresses) |
-| System | `/sys/class/dmi/id`, `/etc/os-release` → `/usr/lib/os-release` |
-| Battery | `/sys/class/power_supply/BAT*` (energy or charge units) |
+| Area | Linux sources, in fallback order | Windows sources (read-only) |
+|---|---|---|
+| CPU | `lscpu` → `/proc/cpuinfo`; max clock & temps from `/sys/class/hwmon` / `cpufreq` | `Win32_Processor` CIM, `GetSystemTimes`, `NtQuerySystemInformation`, `CallNtPowerInformation` |
+| Memory | `free -b` → `/proc/meminfo`; slots and max via `sudo -n dmidecode -t memory` | `GlobalMemoryStatusEx`, `K32GetPerformanceInfo`, `Win32_PhysicalMemory`, `Win32_PhysicalMemoryArray` |
+| Storage | `lsblk -J` (full columns) → `lsblk -J` (basic columns) | `Get-PhysicalDisk`, `Get-Partition`, `Get-Volume`, `GetDiskFreeSpaceExW` |
+| GPU | `lspci -mm` (+ `nvidia-smi`) → `/sys/class/drm` vendor/device ids | `Win32_VideoController` CIM (+ `nvidia-smi` for NVIDIA metrics when installed) |
+| Network | `lspci -mm` → interface names from `/sys/class/net` (no MAC addresses) | `Win32_NetworkAdapter` / `Win32_NetworkAdapterConfiguration` |
+| System | `/sys/class/dmi/id`, `/etc/os-release` → `/usr/lib/os-release` | `Win32_ComputerSystem`, `Win32_BIOS`, `Win32_OperatingSystem` |
+| Battery | `/sys/class/power_supply/BAT*` (energy or charge units, health, cycles) | `Win32_Battery`, `root\WMI` (`BatteryStatus`, `BatteryFullChargedCapacity`, `BatteryStaticData`, `BatteryCycleCount`) |
 
-Missing binaries produce an explicit "not installed" result with an install hint. Parsers are pure functions validated against recorded outputs, including ARM, AMD, LPDDR/soldered RAM, VMs, legacy `free` and unusual `dmidecode` output. Linux only for live detection.
+Missing utilities or unsupported hardware sensors produce an explicit unavailable/not-installed field rather than estimated values. Parsers are pure functions validated against recorded outputs, including ARM, AMD, LPDDR/soldered RAM, VMs, legacy `free`, unusual `dmidecode` output, and Windows CIM/WMI payloads.
 
 ## Testing
 
 ```bash
 pip install -r requirements-dev.txt
-python -m pytest -q          # 170 tests
-bash tests/e2e/run_e2e.sh    # 26 jsdom tests + 15 tests in real headless Chrome, against the real server
-python -m hwassist --selftest   # real tools on this machine + real Gemini round trip (needs GEMINI_API_KEY)
+python -m pytest -q                                       # Linux: 184 passed, 3 skipped (in python:3.12-slim Docker)
+python -m pytest -q --ignore=tests/test_live_runner.py    # Windows: 176 passed
+bash tests/e2e/run_e2e.sh                                 # 26 jsdom tests + 15 tests in real headless Chrome, against the real server
+python -m hwassist --selftest                             # real tools on this machine + real Gemini round trip (needs GEMINI_API_KEY)
 ```
 
 - **Unit / edge cases**: parsers (incl. garbage), firmware variants, minimal installs, argument abuse, guard false positives and negatives, caching, concurrency
@@ -155,7 +159,7 @@ The hosted site cannot read a visitor's laptop, so hosted defaults to the **reco
 - **Render (Public Demo)**: Live at `https://hardware-assistant.onrender.com` (`render.yaml`). Uses `HWA_HOSTED=1`, `HWA_DEFAULT_SOURCE=demo`, and `HWA_ALLOW_LIVE=0` so public visitors interact with clearly labelled **HOSTED DEMO** / **SAMPLE DATA** (never exposing the server's own host). Interactive Swagger API docs are served at `/api/docs`. Free instances sleep when idle, so the first request after a pause takes a few seconds.
 - **Docker**:
   - Hosted/public demo mode (safe defaults): `docker build -t hwassist . && docker run -p 8000:8000 --env-file .env hwassist` (`HWA_HOSTED=1`, `HWA_ALLOW_LIVE=0`).
-  - Local container mode: `docker compose up --build` (sets `HWA_HOSTED=0`, `HWA_ALLOW_LIVE=1`, `HWA_DEFAULT_SOURCE=live`). Note: on **Windows with Docker Desktop**, containers run inside a WSL2 Linux VM, so `live` sees virtualized VM hardware (Virtual Disk, Basic Render Driver, VM-capped RAM, no physical Wi-Fi/DMI) rather than bare-metal laptop hardware. For full real hardware detection, run `python -m hwassist serve` natively on Linux.
+  - Local container mode: `docker compose up --build` (sets `HWA_HOSTED=0`, `HWA_ALLOW_LIVE=1`, `HWA_DEFAULT_SOURCE=live`). Note: on **Windows with Docker Desktop**, containers run inside a WSL2 Linux VM, so `live` sees virtualized VM hardware (Virtual Disk, Basic Render Driver, VM-capped RAM, no physical Wi-Fi/DMI) rather than bare-metal laptop hardware. For full real hardware detection, run `python -m hwassist serve` natively on Linux or Windows.
 - **Railway / Heroku-style**: `Procfile` included.
 
 ## Troubleshooting
@@ -170,12 +174,13 @@ The hosted site cannot read a visitor's laptop, so hosted defaults to the **reco
 
 ## Project layout
 ```
-hwassist/executor.py  allow-list, scoped sudo, LiveRunner/FixtureRunner   hwassist/guard.py     input filter
-hwassist/parsers.py   pure text → dict parsers                            hwassist/tools.py     tools, validation, fallbacks
-hwassist/backends.py  Gemini + offline engines                            hwassist/agent.py     loop, cache, trace, fallback
-hwassist/web.py       API + static UI                                     hwassist/cli.py       chat, serve, --selftest
-hwassist/static/      index.html, styles.css, app.js                      scripts/install_sudoers.sh
-tests/                pytest + tests/e2e (jsdom)                          Dockerfile, render.yaml, Procfile, .github/workflows
+hwassist/executor.py  allow-list, scoped sudo, LiveRunner/FixtureRunner   hwassist/guard.py       input filter
+hwassist/parsers.py   pure text → dict parsers                            hwassist/windows_hw.py  Windows CIM/API detection
+hwassist/tools.py     tools, validation, fallbacks                        hwassist/insights.py    smart alerts & recommendations
+hwassist/backends.py  Gemini + offline engines                            hwassist/agent.py       loop, cache, trace, fallback
+hwassist/web.py       API + static UI                                     hwassist/cli.py         chat, serve, --selftest
+hwassist/static/      index.html, styles.css, app.js, logo.jpg, fonts     scripts/install_sudoers.sh
+tests/                pytest + tests/e2e (jsdom)                          Dockerfile, docker-compose.yml, render.yaml, Procfile, .github/workflows
 ```
 
 ## Limitations
