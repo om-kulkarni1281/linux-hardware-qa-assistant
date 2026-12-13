@@ -17,6 +17,10 @@ TURN_DEADLINE_S = 45   # whole question, across LLM rounds; then we fall back to
 
 
 def capability_summary(runner) -> str:
+    if getattr(runner, "platform_name", "linux") == "windows":
+        cmds = ["win_cpu", "win_mem_dimm", "win_storage", "win_gpu", "win_network", "win_battery", "nvidia_smi"]
+        have = [c for c in cmds if runner.available(c)]
+        return f"Windows CIM sources present: {', '.join(have) or 'none'}."
     cmds = ["lscpu", "lsblk", "free", "lspci", "nvidia_smi", "dmidecode_memory"]
     have = [c for c in cmds if runner.available(c)]
     miss = [c for c in cmds if c not in have]

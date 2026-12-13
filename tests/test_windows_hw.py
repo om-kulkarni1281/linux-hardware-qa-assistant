@@ -1,0 +1,126 @@
+"""Tests for cross-platform OS selection, Windows native hardware parsing, and Docker/WSL detection."""
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+from hwassist import web, windows_hw as W
+from hwassist.agent import Agent, capability_summary
+from hwassist.backends import OfflineBackend
+from hwassist.executor import LiveRunner, ToolUnavailable, WindowsLiveRunner, make_live_runner
+from hwassist.tools import execute_tool
+
+
+class FakeWinRunner:
+    name = "live"
+    platform_name = "windows"
+
+    def __init__(self, outputs):
+        self.outputs = outputs
+
+    def available(self, cmd_id: str) -> bool:
+        return cmd_id in self.outputs
+
+    def run(self, cmd_id: str) -> str:
+        if cmd_id not in self.outputs:
+            raise ToolUnavailable(f"missing {cmd_id}")
+        return json.dumps(self.outputs[cmd_id])
+
+
+SAMPLE_WIN = {
+    "win_cpu": {
+        "Name": "Intel(R) Core(TM) i5-8350U CPU @ 1.70GHz",
+        "Manufacturer": "GenuineIntel",
+        "NumberOfCores": 4,
+        "NumberOfLogicalProcessors": 8,
+        "MaxClockSpeed": 1896,
+        "L2CacheSize": 1024,
+        "L3CacheSize": 6144,
+        "AddressWidth": 64,
+        "VirtualizationFirmwareEnabled": True,
+    },
+    "win_mem_dimm": [
+        {
+            "DeviceLocator": "Bottom-Slot 1(left)",
+            "Capacity": 17179869184,
+            "ConfiguredClockSpeed": 2400,
+            "SMBIOSMemoryType": 26,
+            "Manufacturer": "Micron",
+        }
+    ],
+    "win_mem_arr": {"MaxCapacity": 33554432, "MaxCapacityEx": 33554432, "MemoryDevices": 2},
+    "win_storage": [
+        {"FriendlyName": "EVMM2/512GB", "MediaType": "SSD", "BusType": "NVMe", "Size": 512110190592, "DeviceId": "0"}
+    ],
+    "win_gpu": [{"Name": "Intel(R) UHD Graphics 620", "AdapterCompatibility": "Intel Corporation"}],
+    "win_network": [
+        {"Name": "Intel(R) Dual Band Wireless-AC 8265", "Manufacturer": "Intel Corporation", "PNPDeviceID": "PCI\\VEN_8086"},
+        {"Name": "Fortinet SSL VPN Virtual Ethernet Adapter", "Manufacturer": "Fortinet", "PNPDeviceID": "ROOT\\NET\\0001"},
+    ],
+    "win_system_cs": {"Manufacturer": "HP", "Model": "HP EliteBook 840 G5", "SystemFamily": "HP EliteBook"},
+    "win_system_bios": {"SMBIOSBIOSVersion": "Q78 Ver. 01.29.01", "ReleaseDate": None},
+    "win_system_os": {"Caption": "Microsoft Windows 11 Pro", "Version": "10.0.26300", "OSArchitecture": "64-bit"},
+    "win_battery": {"DeviceID": "BAT0", "EstimatedChargeRemaining": 75, "BatteryStatus": 1, "Chemistry": 6},
+}
+
+
+def test_make_live_runner_selects_by_os(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "win32")
+    assert isinstance(make_live_runner(), WindowsLiveRunner)
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert isinstance(make_live_runner(), LiveRunner)
+
+
+def test_windows_runner_rejects_unknown_query():
+    r = WindowsLiveRunner()
+    with pytest.raises(ToolUnavailable):
+        r.run("not_on_allowlist")
+
+
+def test_windows_tools_canonical_schema_and_offline_answers():
+    r = FakeWinRunner(SAMPLE_WIN)
+    cpu = execute_tool(r, "get_cpu_info")
+    assert cpu["ok"] and cpu["data"]["physical_cores"] == 4 and cpu["data"]["source"] == "Win32_Processor"
+
+    mem = execute_tool(r, "get_memory_info")
+    assert mem["ok"] and mem["data"]["physical"]["free_slots"] == 1
+    assert mem["data"]["upgrade"]["board_max_human"] == "32 GB"
+
+    st = execute_tool(r, "get_storage_info")
+    assert st["ok"] and st["data"]["disks"][0]["kind"] == "NVMe SSD"
+    st_filtered = execute_tool(r, "get_storage_info", {"device": "disk0"})
+    assert st_filtered["ok"] and st_filtered["data"]["count"] == 1
+
+    gpu = execute_tool(r, "get_gpu_info")
+    assert gpu["ok"] and gpu["data"]["gpus"][0]["device"] == "Intel(R) UHD Graphics 620"
+
+    net = execute_tool(r, "get_network_hardware")
+    assert net["ok"] and len(net["data"]["adapters"]) == 1
+    assert net["data"]["adapters"][0]["type"] == "Wi-Fi controller"
+
+    sys_i = execute_tool(r, "get_system_info")
+    assert sys_i["ok"] and sys_i["data"]["machine"]["model"] == "HP EliteBook 840 G5"
+    assert "Windows 11" in sys_i["data"]["os"]["name"]
+
+    bat = execute_tool(r, "get_battery_info")
+    assert bat["ok"] and bat["data"]["battery_present"] and bat["data"]["batteries"][0]["charge_percent"] == 75
+
+    ag = Agent(r, OfflineBackend(capability_summary(r)))
+    assert "32 GB" in ag.ask("Can I add more RAM?").text
+    assert "NVMe" in ag.ask("Is my SSD NVMe?").text
+    assert "HP EliteBook 840 G5" in ag.ask("What is my laptop model?").text
+
+
+def test_environment_info_detects_docker_and_wsl(monkeypatch):
+    monkeypatch.setattr(web, "IS_LINUX", True)
+    monkeypatch.setattr(Path, "exists", lambda self: str(self) in ("/.dockerenv", "\\.dockerenv"))
+    monkeypatch.setattr(web.platform, "release", lambda: "5.15.167.4-microsoft-standard-WSL2")
+    info = web._environment_info()
+    assert info["in_docker"] is True and info["in_wsl"] is True
+    assert "WSL2" in info["environment_note"]
+
+    monkeypatch.setattr(web.platform, "release", lambda: "6.8.0-generic")
+    info2 = web._environment_info()
+    assert info2["in_docker"] is True and info2["in_wsl"] is False
+    assert "Docker" in info2["environment_note"]

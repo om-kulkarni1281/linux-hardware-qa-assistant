@@ -18,6 +18,7 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+import sys
 from dataclasses import dataclass
 from typing import Dict, List
 
@@ -195,3 +196,76 @@ class FixtureRunner:
         if path not in ALLOWED_DIRS:
             raise ToolUnavailable(f"directory not on allow-list: {path}")
         return list(self.fx["dirs"].get(path, []))
+
+
+ALLOWED_WIN_QUERIES: Dict[str, str] = {
+    "win_cpu": "Get-CimInstance Win32_Processor | Select-Object Name,Manufacturer,NumberOfCores,NumberOfLogicalProcessors,MaxClockSpeed,L2CacheSize,L3CacheSize,AddressWidth,VirtualizationFirmwareEnabled | ConvertTo-Json -Compress",
+    "win_mem_dimm": "Get-CimInstance Win32_PhysicalMemory | Select-Object DeviceLocator,Capacity,ConfiguredClockSpeed,SMBIOSMemoryType,Manufacturer | ConvertTo-Json -Compress",
+    "win_mem_arr": "Get-CimInstance Win32_PhysicalMemoryArray | Select-Object MaxCapacity,MaxCapacityEx,MemoryDevices | ConvertTo-Json -Compress",
+    "win_storage": "Get-PhysicalDisk | Select-Object FriendlyName,MediaType,BusType,Size,DeviceId | ConvertTo-Json -Compress",
+    "win_storage_fallback": "Get-CimInstance Win32_DiskDrive | Select-Object Model,InterfaceType,MediaType,Size,Index | ConvertTo-Json -Compress",
+    "win_gpu": "Get-CimInstance Win32_VideoController | Select-Object Name,AdapterCompatibility,DriverVersion | ConvertTo-Json -Compress",
+    "win_network": "Get-CimInstance Win32_NetworkAdapter -Filter 'PhysicalAdapter=True' | Select-Object Name,Manufacturer,AdapterType,NetConnectionID,PNPDeviceID | ConvertTo-Json -Compress",
+    "win_system_cs": "Get-CimInstance Win32_ComputerSystem | Select-Object Manufacturer,Model,SystemFamily | ConvertTo-Json -Compress",
+    "win_system_bios": "Get-CimInstance Win32_BIOS | Select-Object SMBIOSBIOSVersion,ReleaseDate | ConvertTo-Json -Compress",
+    "win_system_os": "Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version,BuildNumber,OSArchitecture | ConvertTo-Json -Compress",
+    "win_battery": "Get-CimInstance Win32_Battery | Select-Object DeviceID,EstimatedChargeRemaining,BatteryStatus,Chemistry,DesignCapacity,FullChargeCapacity | ConvertTo-Json -Compress",
+}
+
+_WIN_POWERSHELL = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
+_WIN_NVIDIA_PATHS = (
+    r"C:\Windows\System32\nvidia-smi.exe",
+    r"C:\Program Files\NVIDIA Corporation\NVSMI\nvidia-smi.exe",
+)
+
+
+class WindowsLiveRunner:
+    """Runs allow-listed read-only CIM queries on native Windows."""
+
+    name = "live"
+    platform_name = "windows"
+
+    def available(self, cmd_id: str) -> bool:
+        if cmd_id == "nvidia_smi":
+            return any(os.path.isfile(p) for p in _WIN_NVIDIA_PATHS)
+        return cmd_id in ALLOWED_WIN_QUERIES and os.path.isfile(_WIN_POWERSHELL)
+
+    def run(self, cmd_id: str) -> str:
+        if cmd_id == "nvidia_smi":
+            exe = next((p for p in _WIN_NVIDIA_PATHS if os.path.isfile(p)), None)
+            if exe is None:
+                raise ToolUnavailable("nvidia-smi is not installed")
+            argv = [exe, "--query-gpu=name,memory.total,driver_version", "--format=csv,noheader"]
+            label = "nvidia-smi"
+        else:
+            query = ALLOWED_WIN_QUERIES.get(cmd_id)
+            if query is None:
+                raise ToolUnavailable(f"'{cmd_id}' is not an allow-listed Windows query")
+            if not os.path.isfile(_WIN_POWERSHELL):
+                raise ToolUnavailable("Windows PowerShell is not available")
+            argv = [_WIN_POWERSHELL, "-NoProfile", "-NonInteractive", "-Command", query]
+            label = cmd_id
+        try:
+            p = subprocess.run(
+                argv,
+                capture_output=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=max(TIMEOUT_S, 10),
+                shell=False,
+                stdin=subprocess.DEVNULL,
+            )
+        except subprocess.TimeoutExpired as e:
+            raise ExecutionFailed(f"{label} timed out") from e
+        except OSError as e:
+            raise ExecutionFailed(str(e)) from e
+        if p.returncode != 0:
+            raise ExecutionFailed(f"{label} exited with code {p.returncode}")
+        if len(p.stdout) > MAX_BYTES:
+            raise ExecutionFailed(f"{label} produced more than {MAX_BYTES // 1000} KB of output")
+        return p.stdout
+
+
+def make_live_runner():
+    """Return the native live hardware runner for the current host OS."""
+    return WindowsLiveRunner() if sys.platform == "win32" else LiveRunner()

@@ -32,7 +32,7 @@ class Reply:
     tool_calls: List[Tuple[str, Dict[str, Any]]] = field(default_factory=list)
 
 
-SYSTEM_PROMPT = """You are a local hardware assistant for a Linux laptop. You answer questions about THIS machine's hardware in clear, plain language.
+SYSTEM_PROMPT = """You are a local hardware assistant for this computer. You answer questions about THIS machine's hardware in clear, plain language.
 
 Rules:
 1. Never state a hardware fact unless it appears in a tool result in this conversation. Call the right tool(s) first. Never guess from general knowledge about a laptop model.
@@ -193,7 +193,7 @@ _TOPICS = [
     ("get_gpu_info", r"\b(gpu|graphics?|video card|nvidia|vram|vga)\b"),
     ("get_battery_info", r"\b(battery|batt)\b"),
     ("get_network_hardware", r"\b(wi-?fi|wireless|ethernet|network|lan)\b"),
-    ("get_system_info", r"\b(model|bios|distro|kernel|linux|os|manufacturer|vendor|machine|laptop)\b"),
+    ("get_system_info", r"\b(model|bios|distro|kernel|linux|windows|os|manufacturer|vendor|machine|laptop)\b"),
 ]
 _OVERVIEW = r"\b(specs?|overview|everything|summary|summari[sz]e|all hardware)\b"
 _FOLLOWUP = re.compile(r"\b(it|its|that|those|them|this|these|also|more|again|details?|else|further)\b|^\s*(and|what about|how about)\b", re.I)
@@ -229,7 +229,7 @@ def _r_mem(d, q=""):
     if p and p["modules"]:
         mods = ", ".join(f"{m['size_human']} {m['type'] or ''}{' @ ' + m['speed'] if m['speed'] else ''}".strip() for m in p["modules"])
         out.append(f"You have {mods} installed, using {p['populated_slots']} of {p['total_slots']} memory slots"
-                   + (f" ({u['total_human']} usable by Linux, {u['available_human']} available right now)." if u else "."))
+                   + (f" ({u['total_human']} usable by the OS, {u['available_human']} available right now)." if u else "."))
     elif u:
         out.append(f"The system reports {u['total_human']} of usable RAM ({u['available_human']} currently available).")
     if up and up.get("can_determine"):
@@ -324,7 +324,7 @@ class OfflineBackend:
             calls = [(n, {}) for n, _ in _TOPICS if n != "get_network_hardware"]
         else:
             calls = [(n, {}) for n, rx in _TOPICS if re.search(rx, low)]
-            m = re.search(r"\b(nvme\d+n\d+|sd[a-z]|mmcblk\d+|vd[a-z])\b", low)
+            m = re.search(r"\b(nvme\d+n\d+|sd[a-z]|mmcblk\d+|vd[a-z]|disk\d+)\b", low)
             if m:  # disk filter; re-validated by the tool layer
                 calls = [(n, {"device": m.group(1)} if n == "get_storage_info" else a) for n, a in calls] or [("get_storage_info", {"device": m.group(1)})]
             if not calls and "upgrade" in low:

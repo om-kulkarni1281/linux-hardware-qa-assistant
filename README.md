@@ -5,7 +5,7 @@ Ask plain-language questions about **your own Linux laptop** ("Can I add more RA
 The LLM never guesses specs and never touches a shell. It can only call seven **read-only, allow-listed tools**; their output is parsed into structured JSON and the answer is written strictly from that JSON. When data is missing it says *"I can't determine that"* and why.
 
 - **Gemini function calling** (free API key), with **forced tool use** on hardware questions, retries, a circuit breaker and an automatic **offline fallback**
-- **Real detection** across distros: `lscpu`, `lsblk`, `free`, `lspci`, `nvidia-smi`, `dmidecode`, `/proc`, `/sys`, each with fallbacks
+- **Real detection** on **Linux** (`lscpu`, `lsblk`, `free`, `lspci`, `nvidia-smi`, `dmidecode`, `/proc`, `/sys`) and **Windows** (allow-listed WMI/CIM queries + `kernel32` memory/power APIs)
 - **Context-aware follow-ups** in both engines
 - **Strict safety model**: fixed commands, no shell, no user-controlled arguments, scoped sudo for the single privileged call, input filter before any LLM call
 
@@ -40,6 +40,19 @@ python -m hwassist                      # terminal chat
 
 For RAM slot and maximum-capacity data (needs root once, see *Permissions*): `sudo ./scripts/install_sudoers.sh`
 Install as a command: `pipx install .` then `hwassist serve`.
+
+## Quick start (Windows)
+
+```powershell
+git clone <your-repo-url> ; cd <repo>
+python -m venv .venv ; .\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+
+$env:GEMINI_API_KEY="your_key"          # or put GEMINI_API_KEY=... in .env
+python -m hwassist --selftest           # checks every Windows tool AND a real Gemini round trip
+python -m hwassist serve                # web UI at http://localhost:8000 (reads THIS laptop)
+python -m hwassist                      # terminal chat
+```
 
 Other options: `--demo` (recorded sample laptop), `--backend offline`, `--trace` (show tool calls), `--ask "question"`, `serve --host/--port/--demo`.
 

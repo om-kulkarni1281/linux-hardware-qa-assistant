@@ -49,7 +49,7 @@ def test_hardware_demo_all_tools_ok(c):
 def test_hardware_live_on_this_machine(c):
     d = c.get("/api/hardware", params={"source": "live", "fresh": "true"}).json()
     assert d["tools"]["get_cpu_info"]["ok"] and d["tools"]["get_memory_info"]["ok"]
-    assert d["tools"]["get_cpu_info"]["data"]["source"] in ("lscpu", "/proc/cpuinfo (limited: lscpu unavailable)")
+    assert d["tools"]["get_cpu_info"]["data"]["source"] in ("lscpu", "/proc/cpuinfo (limited: lscpu unavailable)", "Win32_Processor")
 
 
 def test_chat_keeps_context_per_session(c):

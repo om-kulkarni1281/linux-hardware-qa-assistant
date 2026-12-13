@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Dict, List
 
 from . import parsers as P
+from . import windows_hw as W
 from .executor import ExecutionFailed, PermissionNeeded, ToolUnavailable
 
 _CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
@@ -54,6 +55,8 @@ def _first(runner, attempts: List[Callable]):
 
 # ------------------------------------------------------------------ tools
 def cpu_info(runner, args):
+    if getattr(runner, "platform_name", "linux") == "windows":
+        return W.cpu_info(runner, args)
     data, src = _first(runner, [
         lambda: (P.parse_lscpu(runner.run("lscpu")), "lscpu"),
         lambda: (P.parse_cpuinfo(runner.read("/proc/cpuinfo")), "/proc/cpuinfo (limited: lscpu unavailable)"),
@@ -93,6 +96,8 @@ def _upgrade(phys: dict, installed_bytes: int) -> dict:
 
 
 def memory_info(runner, args):
+    if getattr(runner, "platform_name", "linux") == "windows":
+        return W.memory_info(runner, args, _upgrade)
     usage, notes = None, []
     try:
         usage, usrc = _first(runner, [
@@ -124,6 +129,8 @@ def memory_info(runner, args):
 
 
 def storage_info(runner, args):
+    if getattr(runner, "platform_name", "linux") == "windows":
+        return W.storage_info(runner, args)
     disks = None
     for cmd in ("lsblk", "lsblk_basic"):  # second form works on older util-linux
         if not runner.available(cmd):
@@ -144,6 +151,8 @@ def storage_info(runner, args):
 
 
 def gpu_info(runner, args):
+    if getattr(runner, "platform_name", "linux") == "windows":
+        return W.gpu_info(runner, args)
     out: Dict[str, Any] = {"gpus": [], "sources": []}
     try:
         out["gpus"] = [{"vendor": d["vendor"], "device": d["device"]} for d in P.pci_gpus(P.parse_lspci_mm(runner.run("lspci")))]
@@ -172,6 +181,8 @@ def gpu_info(runner, args):
 
 
 def network_info(runner, args):
+    if getattr(runner, "platform_name", "linux") == "windows":
+        return W.network_info(runner, args)
     try:
         devs = P.pci_network(P.parse_lspci_mm(runner.run("lspci")))
     except (ToolUnavailable, ExecutionFailed) as e:
@@ -185,6 +196,8 @@ def network_info(runner, args):
 
 
 def system_info(runner, args):
+    if getattr(runner, "platform_name", "linux") == "windows":
+        return W.system_info(runner, args)
     def rd(p):
         try:
             return runner.read(p).strip() or None
@@ -209,6 +222,8 @@ def system_info(runner, args):
 
 
 def battery_info(runner, args):
+    if getattr(runner, "platform_name", "linux") == "windows":
+        return W.battery_info(runner, args)
     try:
         bats = [n for n in runner.listdir("/sys/class/power_supply") if n.startswith("BAT")]
     except ToolUnavailable as e:
@@ -237,12 +252,12 @@ TOOLS: List[Tool] = [
          "RAM: total/used/available, plus (if permitted) physical slots, free slots, installed module types/speeds, board maximum capacity and a precomputed upgrade analysis. Use for any RAM question or upgrade question.",
          _NONE, memory_info, 20),
     Tool("get_storage_info",
-         "Disks: model, size, type (NVMe SSD / SATA SSD / HDD / eMMC / USB external) and partitions. Optionally filter to one disk name like 'nvme0n1'.",
-         {"properties": {"device": {"type": "string", "description": "Optional disk name, e.g. nvme0n1 or sda", "pattern": r"[A-Za-z0-9_-]{1,32}"}}},
+         "Disks: model, size, type (NVMe SSD / SATA SSD / HDD / eMMC / USB external) and partitions. Optionally filter to one disk name like 'nvme0n1' or 'disk0'.",
+         {"properties": {"device": {"type": "string", "description": "Optional disk name, e.g. nvme0n1, sda, or disk0", "pattern": r"[A-Za-z0-9_-]{1,32}"}}},
          storage_info, 300),
     Tool("get_gpu_info", "Graphics adapters (integrated and discrete) and NVIDIA VRAM/driver if available.", _NONE, gpu_info, 3600),
     Tool("get_network_hardware", "Wi-Fi and Ethernet adapters (hardware models).", _NONE, network_info, 3600),
-    Tool("get_system_info", "Laptop vendor/model, BIOS version/date, Linux distribution and kernel version.", _NONE, system_info, 3600),
+    Tool("get_system_info", "Laptop vendor/model, BIOS version/date, OS and kernel version.", _NONE, system_info, 3600),
     Tool("get_battery_info", "Battery charge, status, cycle count and health versus design capacity.", _NONE, battery_info, 20),
 ]
 TOOL_MAP = {t.name: t for t in TOOLS}

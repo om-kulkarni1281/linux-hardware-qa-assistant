@@ -14,7 +14,7 @@ import sys
 
 from .agent import Agent, capability_summary
 from .backends import BackendError, GeminiBackend, OfflineBackend
-from .executor import FixtureRunner, LiveRunner
+from .executor import FixtureRunner, LiveRunner, make_live_runner
 from .fixtures import SAMPLE_LAPTOP
 from .tools import TOOLS
 
@@ -71,7 +71,7 @@ def selftest() -> int:
     """Checks this machine + (if a key is set) a real Gemini function-calling round trip."""
     from .tools import TOOLS, execute_tool
     ok_all = True
-    runner = LiveRunner()
+    runner = make_live_runner()
     print(f"{B}Hardware tools on this machine{R}")
     for t in TOOLS:
         r = execute_tool(runner, t.name)
@@ -116,7 +116,7 @@ def main(argv=None) -> int:
     ap.add_argument("--ask", metavar="QUESTION", help="answer one question and exit")
     a = ap.parse_args(argv)
 
-    runner = FixtureRunner(SAMPLE_LAPTOP, privileged=not a.demo_unprivileged) if (a.demo or a.demo_unprivileged) else LiveRunner()
+    runner = FixtureRunner(SAMPLE_LAPTOP, privileged=not a.demo_unprivileged) if (a.demo or a.demo_unprivileged) else make_live_runner()
     agent = build_agent(runner, a.backend, a.model)
     if a.ask:
         show(agent.ask(a.ask), a.trace)

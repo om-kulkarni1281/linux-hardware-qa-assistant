@@ -188,7 +188,7 @@
     const badge = $("hw-badge");
     badge.hidden = false;
     badge.dataset.kind = isLive ? "live" : "sample";
-    badge.textContent = isLive ? (state.status && state.status.in_docker ? "LIVE · DOCKER VM" : "LIVE HARDWARE") : "SAMPLE DATA";
+    badge.textContent = isLive ? (state.status && state.status.in_docker ? "DOCKER VM" : "LIVE HOST") : "SAMPLE DATA";
     const noteEl = $("hw-note");
     if (isLive && state.status && state.status.environment_note) {
       noteEl.textContent = state.status.environment_note;

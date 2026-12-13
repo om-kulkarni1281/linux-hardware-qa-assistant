@@ -36,7 +36,7 @@ from . import __version__
 from .agent import Agent
 from .backends import OfflineBackend
 from .cli import build_agent
-from .executor import FixtureRunner, LiveRunner
+from .executor import FixtureRunner, LiveRunner, make_live_runner
 from .fixtures import SAMPLE_LAPTOP
 from .tools import TOOLS
 
@@ -44,6 +44,8 @@ log = logging.getLogger("hwassist.web")
 STATIC = Path(__file__).parent / "static"
 HOSTED = os.environ.get("HWA_HOSTED") == "1"
 IS_LINUX = sys.platform.startswith("linux")
+IS_WINDOWS = sys.platform == "win32"
+IS_SUPPORTED_LIVE = IS_LINUX or IS_WINDOWS
 ALLOW_LIVE = os.environ.get("HWA_ALLOW_LIVE", "0" if HOSTED else "1") == "1"  # a public site must not expose its own host
 SESSION_TTL, MAX_SESSIONS, MAX_SESSIONS_PER_IP = 1800, 200, 8
 FRESH_MIN_INTERVAL = 3.0  # seconds between forced re-reads of the same source
@@ -54,15 +56,15 @@ SourceId = Literal["live", "demo", "demo_noroot"]
 SOURCES = {
     "live": {"label": "Server hardware (this host)" if HOSTED else "This laptop (live)",
              "description": "Runs the allow-listed read-only commands on the machine hosting this server.",
-             "available": IS_LINUX and ALLOW_LIVE,
-             "reason": None if IS_LINUX and ALLOW_LIVE else ("needs Linux" if not IS_LINUX else "disabled on this public server")},
+             "available": IS_SUPPORTED_LIVE and ALLOW_LIVE,
+             "reason": None if IS_SUPPORTED_LIVE and ALLOW_LIVE else ("needs Linux or Windows" if not IS_SUPPORTED_LIVE else "disabled on this public server")},
     "demo": {"label": "Sample ThinkPad (recorded data)", "description": "Recorded output of a real laptop; sudo rule installed.", "available": True},
     "demo_noroot": {"label": "Sample ThinkPad, no sudo rule", "description": "Same laptop, simulating missing root permission to show the fallback.", "available": True},
 }
 
 
 def default_source() -> str:
-    want = os.environ.get("HWA_DEFAULT_SOURCE", "live" if IS_LINUX and not HOSTED else "demo")
+    want = os.environ.get("HWA_DEFAULT_SOURCE", "live" if IS_SUPPORTED_LIVE and not HOSTED else "demo")
     return want if want in SOURCES and SOURCES[want]["available"] else "demo"
 
 
@@ -83,7 +85,7 @@ def _environment_info() -> dict:
 
 def make_runner(source: str):
     if source == "live":
-        return LiveRunner()
+        return make_live_runner()
     return FixtureRunner(SAMPLE_LAPTOP, privileged=(source == "demo"))
 
 
