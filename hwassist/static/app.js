@@ -187,7 +187,28 @@
         return r;
       } },
     { title: "Graphics", tool: "get_gpu_info", icon: "gpu", ask: "What graphics hardware do I have?",
-      rows: (d) => { const r = d.gpus.map((g) => ["GPU", `${g.vendor} ${g.device}`]); if (Array.isArray(d.nvidia)) d.nvidia.forEach((n) => r.push(["NVIDIA", `${n.name}, ${n.vram}`])); return r.length ? r : [["GPU", "none reported"]]; } },
+      meter: (d) => Array.isArray(d.nvidia) && d.nvidia[0] && d.nvidia[0].usage_percent != null
+        ? { pct: Math.round(d.nvidia[0].usage_percent), label: `${d.nvidia[0].usage_percent}% GPU usage` } : null,
+      rows: (d) => {
+        const multi = d.gpus.length > 1;
+        const r = [];
+        d.gpus.forEach((g, idx) => {
+          r.push([multi ? `GPU ${idx + 1}` : "GPU", `${g.vendor} ${g.device}${g.kind ? ` (${g.kind})` : ""}`]);
+          if (g.vram_human) r.push([multi ? `GPU ${idx + 1} VRAM` : "VRAM", g.vram_human]);
+          else if (g.shared_memory_note) r.push([multi ? `GPU ${idx + 1} memory` : "Memory", g.shared_memory_note]);
+          if (g.driver_version) r.push([multi ? `GPU ${idx + 1} driver` : "Driver", g.driver_version]);
+        });
+        if (Array.isArray(d.nvidia)) {
+          d.nvidia.forEach((n) => {
+            const mem = n.vram_used ? `${n.vram_used} / ${n.vram}` : n.vram;
+            r.push(["NVIDIA", `${n.name}, ${mem}`]);
+            if (n.temperature_c != null) r.push(["GPU temp", `${n.temperature_c} °C`]);
+            if (n.clock_mhz != null) r.push(["GPU clock", `${n.clock_mhz} MHz`]);
+            if (n.driver_version) r.push(["NVIDIA driver", n.driver_version]);
+          });
+        }
+        return r.length ? r : [["GPU", "none reported"]];
+      } },
     { title: "Network", tool: "get_network_hardware", icon: "network", ask: "What Wi-Fi and Ethernet hardware do I have?",
       rows: (d) => d.adapters.map((a) => [a.type.replace(" controller", ""), `${a.vendor === "unknown" ? "" : a.vendor + " "}${a.device}`]) },
     { title: "Battery", tool: "get_battery_info", icon: "battery", ask: "How healthy is my battery?",

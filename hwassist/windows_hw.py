@@ -515,11 +515,24 @@ def storage_info(runner, args: Dict[str, Any]) -> Dict[str, Any]:
 
 def gpu_info(runner, args: Dict[str, Any]) -> Dict[str, Any]:
     rows = _query_list(runner, "win_gpu")
-    gpus = [
-        {"vendor": (r.get("AdapterCompatibility") or "unknown").strip(), "device": (r.get("Name") or "unknown").strip()}
-        for r in rows
-        if r.get("Name")
-    ]
+    gpus = []
+    for r in rows:
+        device = (r.get("Name") or "").strip()
+        if not device:
+            continue
+        vendor = (r.get("AdapterCompatibility") or "unknown").strip()
+        kind = P.classify_gpu_kind(vendor, device)
+        ram_raw = r.get("AdapterRAM")
+        ram_bytes = int(ram_raw) if ram_raw is not None and int(ram_raw) > 0 else 0
+        gpus.append({
+            "vendor": vendor,
+            "device": device,
+            "kind": kind,
+            "driver_version": (r.get("DriverVersion") or "").strip() or None,
+            "vram_human": P.human_bytes(ram_bytes) if (ram_bytes > 0 and kind == "Dedicated") else None,
+            "shared_memory_note": "Uses shared system RAM" if kind == "Integrated" else None,
+            "status": (r.get("Status") or "").strip() or None,
+        })
     out: Dict[str, Any] = {"gpus": gpus, "sources": ["Win32_VideoController"]}
     try:
         out["nvidia"] = P.parse_nvidia_smi(runner.run("nvidia_smi"))

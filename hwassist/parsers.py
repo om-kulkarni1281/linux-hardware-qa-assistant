@@ -289,11 +289,50 @@ def pci_gpus(devs): return [d for d in devs if d["class"].startswith(("VGA", "3D
 def pci_network(devs): return [d for d in devs if d["class"].startswith(("Network controller", "Ethernet controller"))]
 
 
+def classify_gpu_kind(vendor: Optional[str], device: Optional[str]) -> Optional[str]:
+    v, d = (vendor or "").lower(), (device or "").lower()
+    combo = f"{v} {d}"
+    if any(w in combo for w in ("basic render", "microsoft", "vmware", "qxl", "virtio", "hyper-v")):
+        return "Virtual"
+    if "nvidia" in combo or any(w in d for w in ("geforce", "rtx", "gtx", "quadro", "tesla")):
+        return "Dedicated"
+    if "intel" in combo:
+        return "Dedicated" if "arc" in d else "Integrated"
+    if "amd" in combo or "ati" in combo or "radeon" in d:
+        if any(w in d for w in ("rx ", "radeon pro", "firepro", "instinct", "vega 56", "vega 64")):
+            return "Dedicated"
+        if any(w in d for w in ("graphics", "vega", "renoir", "cezanne", "rembrandt", "phoenix", "apu")):
+            return "Integrated"
+    return None
+
+
+def _smi_num(val: str) -> Optional[float]:
+    low = (val or "").strip().lower()
+    if not low or low in ("n/a", "[n/a]", "[not supported]", "not supported"):
+        return None
+    m = re.search(r"-?\d+(?:\.\d+)?", low)
+    return float(m.group(0)) if m else None
+
+
 def parse_nvidia_smi(text: str) -> List[Dict[str, Any]]:
     out = []
     for line in text.strip().splitlines():
         parts = [p.strip() for p in line.split(",")]
-        if len(parts) >= 3:
+        if len(parts) >= 8:
+            util = _smi_num(parts[4])
+            temp = _smi_num(parts[5])
+            clk = _smi_num(parts[6])
+            out.append({
+                "name": parts[0],
+                "vram": parts[1],
+                "vram_used": parts[2] if _smi_num(parts[2]) is not None else None,
+                "vram_free": parts[3] if _smi_num(parts[3]) is not None else None,
+                "usage_percent": round(util, 1) if util is not None else None,
+                "temperature_c": round(temp, 1) if temp is not None else None,
+                "clock_mhz": round(clk) if clk is not None else None,
+                "driver_version": parts[7],
+            })
+        elif len(parts) >= 3:
             out.append({"name": parts[0], "vram": parts[1], "driver_version": parts[2]})
     return out
 

@@ -190,7 +190,7 @@ _TOPICS = [
     ("get_memory_info", r"\b(ram|memory|dimm|slots?|sodimm|ddr\d?|lpddr\d?|cached|committed)\b"),
     ("get_storage_info", r"\b(ssd|nvme|hdd|disks?|drives?|storage|sata|partitions?|volumes?|space|nearly full|low space|most free|smart)\b|\b[a-z]:|\b[a-z]\s+drive\b"),
     ("get_cpu_info", r"\b(cpu|processor|cores?|threads?|clock|frequency|usage|temp|temperature)\b"),
-    ("get_gpu_info", r"\b(gpu|graphics?|video card|nvidia|vram|vga)\b"),
+    ("get_gpu_info", r"\b(gpu|graphics?|video card|nvidia|vram|vga|integrated|dedicated)\b"),
     ("get_battery_info", r"\b(battery|batt)\b"),
     ("get_network_hardware", r"\b(wi-?fi|wireless|ethernet|network|lan)\b"),
     ("get_system_info", r"\b(model|bios|distro|kernel|linux|windows|os|manufacturer|vendor|machine|laptop)\b"),
@@ -312,10 +312,37 @@ def _r_storage(d, q=""):
 
 
 def _r_gpu(d, q=""):
-    g = [f"{x['vendor']} {x['device']}" for x in d["gpus"]]
-    s = "Graphics: " + "; ".join(g) + "." if g else "No GPU was reported on the PCI bus."
-    if isinstance(d.get("nvidia"), list) and d["nvidia"]:
-        s += " NVIDIA: " + "; ".join(f"{n['name']} ({n['vram']})" for n in d["nvidia"]) + "."
+    gpus = d.get("gpus") or []
+    g = [f"{x['vendor']} {x['device']}" + (f" ({x['kind']})" if x.get("kind") else "") for x in gpus]
+    s = "Graphics: " + "; ".join(g) + "." if g else "No GPU was reported."
+    nv = d.get("nvidia")
+    if isinstance(nv, list) and nv:
+        nv_bits = []
+        for n in nv:
+            extra = [n["vram"]]
+            if n.get("vram_free"):
+                extra.append(f"{n['vram_free']} free")
+            if n.get("usage_percent") is not None:
+                extra.append(f"{n['usage_percent']}% usage")
+            if n.get("temperature_c") is not None:
+                extra.append(f"{n['temperature_c']}°C")
+            if n.get("clock_mhz") is not None:
+                extra.append(f"{n['clock_mhz']} MHz")
+            if n.get("driver_version"):
+                extra.append(f"driver {n['driver_version']}")
+            nv_bits.append(f"{n['name']} ({', '.join(extra)})")
+        s += " NVIDIA: " + "; ".join(nv_bits) + "."
+    else:
+        drv = [x["driver_version"] for x in gpus if x.get("driver_version")]
+        if drv:
+            s += f" Driver: {', '.join(drv)}."
+        if re.search(r"\b(vram|memory)\b", q):
+            if any(x.get("vram_human") for x in gpus):
+                s += " Dedicated VRAM: " + ", ".join(x["vram_human"] for x in gpus if x.get("vram_human")) + "."
+            elif any(x.get("shared_memory_note") for x in gpus):
+                s += " Integrated graphics uses shared system RAM (no dedicated VRAM)."
+        if re.search(r"\b(usage|temp|temperature|clock)\b", q):
+            s += " Live GPU usage, temperature, and clock speed are not exposed by this GPU/driver."
     return s
 
 

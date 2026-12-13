@@ -61,7 +61,7 @@ ALLOWED_COMMANDS: Dict[str, CommandSpec] = {
     "lspci": CommandSpec("lspci", ("-mm",)),
     "nvidia_smi": CommandSpec(
         "nvidia-smi",
-        ("--query-gpu=name,memory.total,driver_version", "--format=csv,noheader"),
+        ("--query-gpu=name,memory.total,memory.used,memory.free,utilization.gpu,temperature.gpu,clocks.current.graphics,driver_version", "--format=csv,noheader"),
     ),
     "dmidecode_memory": CommandSpec("dmidecode", ("-t", "memory"), privileged=True),
 }
@@ -212,7 +212,7 @@ ALLOWED_WIN_QUERIES: Dict[str, str] = {
     "win_partitions": "Get-Partition | Where-Object { $_.DriveLetter } | Select-Object DiskNumber,PartitionNumber,DriveLetter,Size | ConvertTo-Json -Compress",
     "win_volumes": "Get-Volume | Where-Object { $_.DriveLetter } | Select-Object DriveLetter,FileSystem,FileSystemLabel,Size,SizeRemaining | ConvertTo-Json -Compress",
     "win_logical_disks": "Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | Select-Object DeviceID,FileSystem,VolumeName,Size,FreeSpace | ConvertTo-Json -Compress",
-    "win_gpu": "Get-CimInstance Win32_VideoController | Select-Object Name,AdapterCompatibility,DriverVersion | ConvertTo-Json -Compress",
+    "win_gpu": "Get-CimInstance Win32_VideoController | Select-Object Name,AdapterCompatibility,AdapterRAM,DriverVersion,Status | ConvertTo-Json -Compress",
     "win_network": "Get-CimInstance Win32_NetworkAdapter -Filter 'PhysicalAdapter=True' | Select-Object Name,Manufacturer,AdapterType,NetConnectionID,PNPDeviceID | ConvertTo-Json -Compress",
     "win_system_cs": "Get-CimInstance Win32_ComputerSystem | Select-Object Manufacturer,Model,SystemFamily | ConvertTo-Json -Compress",
     "win_system_bios": "Get-CimInstance Win32_BIOS | Select-Object SMBIOSBIOSVersion,ReleaseDate | ConvertTo-Json -Compress",
@@ -234,7 +234,7 @@ _WIN_BATCH_SCRIPT = (
     "win_storage=@(Get-PhysicalDisk|Select-Object FriendlyName,Manufacturer,HealthStatus,MediaType,BusType,Size,DeviceId);"
     "win_partitions=@(Get-Partition|Where-Object{$_.DriveLetter}|Select-Object DiskNumber,PartitionNumber,DriveLetter,Size);"
     "win_volumes=@(Get-Volume|Where-Object{$_.DriveLetter}|Select-Object DriveLetter,FileSystem,FileSystemLabel,Size,SizeRemaining);"
-    "win_gpu=@(Get-CimInstance Win32_VideoController|Select-Object Name,AdapterCompatibility,DriverVersion);"
+    "win_gpu=@(Get-CimInstance Win32_VideoController|Select-Object Name,AdapterCompatibility,AdapterRAM,DriverVersion,Status);"
     "win_network=@(Get-CimInstance Win32_NetworkAdapter -Filter 'PhysicalAdapter=True'|Select-Object Name,Manufacturer,AdapterType,NetConnectionID,PNPDeviceID);"
     "win_system_cs=@(Get-CimInstance Win32_ComputerSystem|Select-Object Manufacturer,Model,SystemFamily);"
     "win_system_bios=@(Get-CimInstance Win32_BIOS|Select-Object SMBIOSBIOSVersion,ReleaseDate);"
@@ -315,7 +315,7 @@ class WindowsLiveRunner:
             if exe is None:
                 raise ToolUnavailable("nvidia-smi is not installed")
             return self._exec(
-                [exe, "--query-gpu=name,memory.total,driver_version", "--format=csv,noheader"],
+                [exe, "--query-gpu=name,memory.total,memory.used,memory.free,utilization.gpu,temperature.gpu,clocks.current.graphics,driver_version", "--format=csv,noheader"],
                 "nvidia-smi",
             )
         query = ALLOWED_WIN_QUERIES.get(cmd_id)

@@ -237,7 +237,14 @@ def gpu_info(runner, args):
         return W.gpu_info(runner, args)
     out: Dict[str, Any] = {"gpus": [], "sources": []}
     try:
-        out["gpus"] = [{"vendor": d["vendor"], "device": d["device"]} for d in P.pci_gpus(P.parse_lspci_mm(runner.run("lspci")))]
+        out["gpus"] = [
+            {
+                "vendor": d["vendor"],
+                "device": d["device"],
+                "kind": P.classify_gpu_kind(d["vendor"], d["device"]),
+            }
+            for d in P.pci_gpus(P.parse_lspci_mm(runner.run("lspci")))
+        ]
         out["sources"].append("lspci")
     except (ToolUnavailable, ExecutionFailed):
         out["lspci"] = "unavailable (install pciutils for model names)"
@@ -352,7 +359,7 @@ TOOLS: List[Tool] = [
          "Disks and drive partitions: model, manufacturer, interface, SMART health (if exposed), total size, type (NVMe SSD / SATA SSD / HDD / eMMC / USB external), mountpoints/drive letters (e.g. C:, D:, /), filesystem, used/free space, usage %, and low-space warnings. Optionally filter to one disk or drive like 'nvme0n1', 'disk0', or 'C:'.",
          {"properties": {"device": {"type": "string", "description": "Optional disk or drive name, e.g. nvme0n1, disk0, or C:", "pattern": r"[A-Za-z0-9_:-]{1,32}"}}},
          storage_info, 30),
-    Tool("get_gpu_info", "Graphics adapters (integrated and discrete) and NVIDIA VRAM/driver if available.", _NONE, gpu_info, 3600),
+    Tool("get_gpu_info", "Graphics adapters (integrated/dedicated classification, vendor, model, driver version) and NVIDIA VRAM/usage/temperature/clock if available.", _NONE, gpu_info, 15),
     Tool("get_network_hardware", "Wi-Fi and Ethernet adapters (hardware models).", _NONE, network_info, 3600),
     Tool("get_system_info", "Laptop vendor/model, BIOS version/date, OS and kernel version.", _NONE, system_info, 3600),
     Tool("get_battery_info", "Battery charge, charging status, cycle count, design/full charge capacity (mWh), health percentage and wear level.", _NONE, battery_info, 20),

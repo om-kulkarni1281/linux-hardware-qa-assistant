@@ -315,3 +315,43 @@ def test_windows_storage_most_free_low_space_and_missing_drive():
     ag = Agent(r, OfflineBackend())
     assert "D:" in ag.ask("Which drive has the most free space?").text
     assert "C:" in ag.ask("Which partitions are nearly full?").text
+
+
+def test_windows_and_linux_gpu_intel_nvidia_amd_and_multi():
+    from hwassist import parsers as P
+
+    # 1. Windows Integrated Intel UHD (AdapterRAM ignored for integrated) + driver
+    r_intel = FakeWinRunner({
+        "win_gpu": [{"Name": "Intel(R) UHD Graphics 620", "AdapterCompatibility": "Intel Corporation", "AdapterRAM": 1073741824, "DriverVersion": "31.0.101.2130", "Status": "OK"}]
+    })
+    g = execute_tool(r_intel, "get_gpu_info")["data"]
+    assert g["gpus"][0]["kind"] == "Integrated"
+    assert g["gpus"][0]["vram_human"] is None
+    assert "shared" in g["gpus"][0]["shared_memory_note"].lower()
+    assert g["gpus"][0]["driver_version"] == "31.0.101.2130"
+    assert "not exposed" in Agent(r_intel, OfflineBackend()).ask("What is my GPU temperature?").text.lower()
+
+    # 2. Multi-GPU (Intel + NVIDIA) + 8-col nvidia-smi
+    class MultiGpuRunner(FakeWinRunner):
+        def run(self, cmd_id: str) -> str:
+            if cmd_id == "nvidia_smi":
+                return "NVIDIA GeForce RTX 4060 Laptop GPU, 8188 MiB, 1200 MiB, 6988 MiB, 34 %, 52, 1830 MHz, 551.86\n"
+            return super().run(cmd_id)
+
+    r_multi = MultiGpuRunner({
+        "win_gpu": [
+            {"Name": "Intel(R) Iris(R) Xe Graphics", "AdapterCompatibility": "Intel Corporation", "DriverVersion": "31.0.101.5186"},
+            {"Name": "NVIDIA GeForce RTX 4060 Laptop GPU", "AdapterCompatibility": "NVIDIA", "AdapterRAM": 4293918720, "DriverVersion": "31.0.15.5186"},
+        ]
+    })
+    gm = execute_tool(r_multi, "get_gpu_info")["data"]
+    assert len(gm["gpus"]) == 2
+    assert gm["gpus"][0]["kind"] == "Integrated" and gm["gpus"][1]["kind"] == "Dedicated"
+    assert gm["nvidia"][0]["usage_percent"] == 34.0 and gm["nvidia"][0]["temperature_c"] == 52.0
+    assert gm["nvidia"][0]["clock_mhz"] == 1830
+
+    # 3. AMD classification & nvidia-smi [Not Supported] handling
+    assert P.classify_gpu_kind("Advanced Micro Devices", "Radeon RX 6600") == "Dedicated"
+    assert P.classify_gpu_kind("AMD", "Radeon Graphics") == "Integrated"
+    smi = P.parse_nvidia_smi("Tesla T4, 15360 MiB, 0 MiB, 15360 MiB, [Not Supported], 40, [N/A], 535.104\n")
+    assert smi[0]["usage_percent"] is None and smi[0]["temperature_c"] == 40.0 and smi[0]["clock_mhz"] is None
