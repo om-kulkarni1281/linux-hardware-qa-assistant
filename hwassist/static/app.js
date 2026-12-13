@@ -370,14 +370,12 @@
       noteEl.hidden = true;
     }
     $("hw-label").textContent = payload.label;
-    $("hw-desc").textContent = src ? src.description : "";
-    $("hw-time").textContent = `Read at ${new Date(payload.generated_at * 1000).toLocaleTimeString()}`;
     setBusyAsk(state.busy);
   }
   const setBusyAsk = (b) => document.querySelectorAll(".ask").forEach((x) => (x.disabled = b));
 
   async function loadHardware(fresh = false, scrollToChat = false) {
-    const btn = $("refresh"); btn.disabled = true; btn.textContent = "Reading…"; $("hw-time").textContent = "Reading hardware…";
+    const btn = $("refresh"); btn.disabled = true; btn.textContent = "Reading…";
     if (fresh || !$("hw-body").querySelector(".card")) $("hw-body").replaceChildren(...[0, 1, 2, 3].map(() => el("div", { class: "skeleton" })));
     try {
       renderHardware(await api(`/api/hardware?source=${encodeURIComponent(state.source)}${fresh ? "&fresh=true" : ""}`));
@@ -391,7 +389,7 @@
     }
     catch (e) {
       const retry = el("button", { type: "button", class: "ghost", text: "Try again" }); retry.onclick = () => loadHardware(true, scrollToChat);
-      $("hw-body").replaceChildren(el("p", { class: "muted", text: e.message }), retry); $("hw-time").textContent = "";
+      $("hw-body").replaceChildren(el("p", { class: "muted", text: e.message }), retry);
       $("hw-label").textContent = "Couldn't read hardware";
     } finally { btn.disabled = false; btn.textContent = "Read hardware"; }
   }
