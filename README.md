@@ -150,8 +150,6 @@ python -m hwassist --selftest                             # real tools on this m
 - **Frontend E2E (jsdom)**: loading, errors and retry, follow-ups, history, theme, meters, copy, offline banner, XSS, mobile tabs, the live-hardware flow
 - **Real browser (Chrome)**: no console errors or CSP violations, self-hosted fonts applied, meters at their true width, no horizontal spill at 1440/1024/768/390/320 px, keyboard shortcuts, theme, phone tabs, contrast ratio, live flow. Needs Chrome/Chromium (`CHROME_PATH`, auto-detected, or a bundled one is fetched via npm); skipped with a message if none is found
 
-CI (`.github/workflows/ci.yml`) runs all of this on every push, builds the Docker image and smoke-tests it, and runs `--selftest` against real Gemini if you add a `GEMINI_API_KEY` repository secret.
-
 ## Deployment
 
 The hosted site cannot read a visitor's laptop, so hosted defaults to the **recorded sample laptop** and refuses `live` access. The same code reads real hardware when run on your own machine.
@@ -180,7 +178,7 @@ hwassist/tools.py     tools, validation, fallbacks                        hwassi
 hwassist/backends.py  Gemini + offline engines                            hwassist/agent.py       loop, cache, trace, fallback
 hwassist/web.py       API + static UI                                     hwassist/cli.py         chat, serve, --selftest
 hwassist/static/      index.html, styles.css, app.js, logo.jpg, fonts     scripts/install_sudoers.sh
-tests/                pytest + tests/e2e (jsdom)                          Dockerfile, docker-compose.yml, render.yaml, Procfile, .github/workflows
+tests/                pytest + tests/e2e (jsdom)                          Dockerfile, docker-compose.yml, render.yaml, Procfile
 ```
 
 ## Limitations
