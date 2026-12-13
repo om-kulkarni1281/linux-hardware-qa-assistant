@@ -42,8 +42,8 @@ await test("page loads, status + controls populated, no error banner", async () 
   assert.equal($(w, "banner").hidden, true);
   assert.ok($(w, "source").options.length === 2 && $(w, "engine").options.length === 2);
   assert.equal($(w, "engine").value, "auto");
-  assert.equal($(w, "engine").options[0].textContent, "Gemini (API + automatic offline fallback)");
-  assert.equal($(w, "engine").options[1].textContent, "Offline only (local hardware data)");
+  assert.equal($(w, "engine").options[0].textContent, "AI Assistant (Automatic)");
+  assert.equal($(w, "engine").options[1].textContent, "Offline Mode");
   assert.ok(![...$(w, "source").options].some((o) => o.value === "demo_noroot"));
   assert.equal(w.document.querySelectorAll("#suggest button").length, 5);
 });
