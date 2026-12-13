@@ -847,3 +847,196 @@ def format_root_cause_text(rca: Dict[str, Any]) -> str:
     if rca.get("limitations"):
         parts.append("Unmeasured: " + "; ".join(rca["limitations"]) + ".")
     return "\n".join(parts)
+
+
+def advise_upgrades(tools: Dict[str, dict]) -> Dict[str, Any]:
+    """Analyze detected hardware and produce evidence-based upgrade recommendations."""
+    recs: List[Dict[str, Any]] = []
+    mem_r = tools.get("get_memory_info") or {}
+    st_r = tools.get("get_storage_info") or {}
+    gpu_r = tools.get("get_gpu_info") or {}
+    bat_r = tools.get("get_battery_info") or {}
+    sys_r = tools.get("get_system_info") or {}
+
+    is_laptop = bool((bat_r.get("data") or {}).get("battery_present")) if bat_r.get("ok") else False
+    machine = ((sys_r.get("data") or {}).get("machine") or {}) if sys_r.get("ok") else {}
+    model_str = " ".join(x for x in (machine.get("vendor"), machine.get("model")) if x) or "Unknown machine"
+
+    # 1. Storage Upgrade Analysis
+    if st_r.get("ok") and isinstance(st_r.get("data"), dict) and st_r["data"].get("disks"):
+        disks = st_r["data"]["disks"]
+        primary = disks[0]
+        iface = (primary.get("interface") or primary.get("type") or "").strip()
+        dtype = (primary.get("type") or "disk").strip()
+        size_h = primary.get("size_human") or "unknown size"
+        low_space = any(
+            (p.get("used_percent") or 0) >= 85
+            for d in disks for p in d.get("partitions", [])
+        )
+        is_hdd = "hdd" in dtype.lower()
+        is_nvme = "nvme" in dtype.lower() or "nvme" in iface.lower()
+        is_sata = "sata" in dtype.lower() or "sata" in iface.lower()
+
+        if is_nvme:
+            suggested = "Higher-capacity M.2 NVMe PCIe SSD (e.g. 1 TB or 2 TB)"
+            ev = f"Detected {dtype} ({primary.get('model') or primary.get('name')}, {size_h}, interface: {iface or 'NVMe'})."
+            conf = "High"
+        elif is_sata:
+            suggested = "Higher-capacity 2.5\" SATA SSD (or SATA HDD replacement)"
+            ev = f"Detected {dtype} ({primary.get('model') or primary.get('name')}, {size_h}, interface: {iface or 'SATA'})."
+            conf = "High"
+        else:
+            suggested = "Verify physical storage interface before purchasing an SSD"
+            ev = f"Detected {dtype} ({primary.get('model') or primary.get('name')}, {size_h}); bus interface is not clearly exposed."
+            conf = "Unverified"
+
+        prio = "High" if (low_space or is_hdd) else "Medium"
+        benefit = (
+            "Relieves critically low free space and prevents OS/paging slowdowns." if low_space
+            else ("Dramatically faster boot, app launch, and file transfer speeds vs HDD." if is_hdd
+                  else "Expands capacity for large files, games, or VMs.")
+        )
+        recs.append({
+            "category": "storage",
+            "title": "Storage SSD Upgrade",
+            "priority": prio,
+            "current": f"{size_h} {dtype} ({primary.get('model') or primary.get('name')})",
+            "suggested_upgrade": suggested,
+            "benefit": benefit,
+            "evidence": ev,
+            "confidence": conf,
+            "missing_info": "Whether a secondary M.2 or 2.5\" bay is free inside the chassis is not exposed by OS APIs.",
+        })
+    else:
+        recs.append({
+            "category": "storage",
+            "title": "Storage Upgrade",
+            "priority": "Info",
+            "current": "Storage details unavailable",
+            "suggested_upgrade": "Inspect physical drive bay before upgrading",
+            "benefit": "Additional capacity or faster SSD speeds if currently using HDD.",
+            "evidence": "Storage hardware metrics were unavailable.",
+            "confidence": "Unverified",
+            "missing_info": "Disk interface (NVMe vs SATA) and current capacity.",
+        })
+
+    # 2. RAM Upgrade Analysis
+    if mem_r.get("ok") and isinstance(mem_r.get("data"), dict):
+        md = mem_r["data"]
+        u = md.get("usage") or {}
+        up = md.get("upgrade") or {}
+        total_h = u.get("total_human") or "unknown RAM"
+        used_pct = u.get("used_percent")
+        slots = [s for s in (md.get("slots") or []) if not s.get("empty")]
+        mem_type = next((s.get("type") for s in slots if s.get("type")), None)
+        mem_speed = next((s.get("speed") for s in slots if s.get("speed")), None)
+        spec_str = " ".join(str(x) for x in (mem_type, mem_speed) if x)
+        high_ram = (used_pct or 0) >= 80
+
+        if up.get("soldered"):
+            recs.append({
+                "category": "memory",
+                "title": "Memory (RAM) Upgrade",
+                "priority": "Info",
+                "current": f"{total_h} ({spec_str or 'soldered'})",
+                "suggested_upgrade": "Not upgradable (soldered memory detected)",
+                "benefit": "N/A — memory is fixed on the motherboard.",
+                "evidence": f"Slot/form-factor readings indicate soldered memory on {model_str}.",
+                "confidence": "High",
+                "missing_info": None,
+            })
+        elif up.get("can_add_ram_without_replacing") and (up.get("free_slots") or 0) > 0:
+            max_h = up.get("board_max_human")
+            recs.append({
+                "category": "memory",
+                "title": "Add RAM in Free Slot",
+                "priority": "High" if high_ram else "Medium",
+                "current": f"{total_h} ({up.get('used_slots')}/{up.get('total_slots')} slots used{', ' + spec_str if spec_str else ''})",
+                "suggested_upgrade": f"Add a matching {spec_str + ' ' if spec_str else ''}module in the {up['free_slots']} free slot" + (f" (firmware max {max_h})" if max_h else ""),
+                "benefit": "Increases multitasking headroom and reduces pagefile/swap usage.",
+                "evidence": f"{up['free_slots']} empty memory slot(s) detected; populated slot uses {spec_str or 'compatible module'}.",
+                "confidence": "High" if mem_type else "Medium",
+                "missing_info": up.get("caveat") or (None if max_h else "Maximum supported RAM capacity not reported by firmware."),
+            })
+        elif up.get("total_slots") and up.get("free_slots") == 0 and up.get("board_max_bytes") and u.get("total_bytes") and up["board_max_bytes"] > u["total_bytes"]:
+            max_h = up.get("board_max_human")
+            recs.append({
+                "category": "memory",
+                "title": "Replace Existing RAM Kit",
+                "priority": "High" if high_ram else "Medium",
+                "current": f"{total_h} ({up['total_slots']}/{up['total_slots']} slots occupied{', ' + spec_str if spec_str else ''})",
+                "suggested_upgrade": f"Replace current modules with a higher-capacity {spec_str + ' ' if spec_str else ''}kit up to {max_h}",
+                "benefit": "Raises total RAM ceiling for heavy multitasking or VMs.",
+                "evidence": f"All {up['total_slots']} slots are filled, but firmware reports max capacity {max_h}.",
+                "confidence": "Medium",
+                "missing_info": up.get("caveat") or "Verify exact motherboard QVL/BIOS max capacity.",
+            })
+        else:
+            recs.append({
+                "category": "memory",
+                "title": "Memory (RAM) Upgrade",
+                "priority": "Medium" if high_ram else "Info",
+                "current": f"{total_h}" + (f" ({spec_str})" if spec_str else ""),
+                "suggested_upgrade": "Check physical DIMM/SODIMM slots and motherboard manual",
+                "benefit": "More RAM improves multitasking if slots are removable.",
+                "evidence": f"Installed RAM is {total_h}, but free-slot or max-capacity firmware data is incomplete.",
+                "confidence": "Unverified",
+                "missing_info": "Physical free slot count, solder status, or firmware maximum RAM capacity.",
+            })
+
+    # 3. GPU Upgrade Analysis
+    if gpu_r.get("ok") and isinstance(gpu_r.get("data"), dict) and gpu_r["data"].get("adapters"):
+        adapters = gpu_r["data"]["adapters"]
+        primary_g = adapters[0]
+        gname = f"{primary_g.get('vendor', '')} {primary_g.get('model', '')}".strip() or "Unknown GPU"
+        gtype = primary_g.get("type") or "unknown"
+        if is_laptop or gtype == "integrated":
+            recs.append({
+                "category": "gpu",
+                "title": "Graphics (GPU) Upgrade",
+                "priority": "Info",
+                "current": f"{gname} ({gtype})",
+                "suggested_upgrade": "Internal GPU is not upgradable" + (" (external Thunderbolt eGPU requires port verification)" if is_laptop else ""),
+                "benefit": "N/A — integrated/laptop GPUs are soldered to the system board/CPU.",
+                "evidence": f"Detected {gtype} GPU ({gname}) on {model_str}.",
+                "confidence": "High",
+                "missing_info": "Thunderbolt/eGPU port support is not exposed by PCI/CIM queries." if is_laptop else None,
+            })
+        else:
+            recs.append({
+                "category": "gpu",
+                "title": "Graphics (GPU) Upgrade",
+                "priority": "Info",
+                "current": f"{gname} ({gtype})",
+                "suggested_upgrade": "Verify PSU wattage and PCIe physical clearance before upgrading GPU",
+                "benefit": "Higher 3D/compute performance if desktop PCIe slot and PSU support it.",
+                "evidence": f"Detected {gtype} GPU ({gname}).",
+                "confidence": "Unverified",
+                "missing_info": "Chassis form factor, PCIe power connectors, and PSU wattage are not readable via software.",
+            })
+
+    prio_rank = {"High": 0, "Medium": 1, "Info": 2}
+    recs.sort(key=lambda r: prio_rank.get(r["priority"], 9))
+    return {
+        "machine": model_str,
+        "summary": f"Top recommendation: {recs[0]['title']} — {recs[0]['suggested_upgrade']}." if recs else "No upgrade recommendations available.",
+        "recommendations": recs,
+    }
+
+
+def format_upgrade_advice_text(adv: Dict[str, Any]) -> str:
+    """Format deterministic upgrade recommendations for Offline Mode."""
+    recs = adv.get("recommendations") or []
+    if not recs:
+        return adv.get("summary") or "Insufficient hardware data for upgrade recommendations."
+    lines = [f"Upgrade Advisor for {adv.get('machine', 'this system')}:"]
+    for r in recs:
+        line = (
+            f"- [{r['priority']} / {r['confidence']} confidence] {r['title']}: "
+            f"Current: {r['current']}. Suggested: {r['suggested_upgrade']}. "
+            f"Benefit: {r['benefit']} Evidence: {r['evidence']}"
+        )
+        if r.get("missing_info"):
+            line += f" Missing/Note: {r['missing_info']}"
+        lines.append(line)
+    return "\n".join(lines)

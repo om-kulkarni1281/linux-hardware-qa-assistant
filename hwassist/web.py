@@ -39,7 +39,7 @@ from .benchmark import get_latest_benchmark, run_benchmarks, set_latest_benchmar
 from .cli import build_agent
 from .executor import FixtureRunner, LiveRunner, make_live_runner
 from .fixtures import SAMPLE_LAPTOP
-from .insights import analyze_hardware, analyze_root_causes, compute_health_score
+from .insights import advise_upgrades, analyze_hardware, analyze_root_causes, compute_health_score
 from .tools import TOOLS, execute_tool
 
 log = logging.getLogger("hwassist.web")
@@ -253,6 +253,7 @@ def hardware(request: Request, source: SourceId = "live", fresh: bool = False):
         "insights": analyze_hardware(tools_out),
         "health_score": compute_health_score(tools_out),
         "root_cause": analyze_root_causes(tools_out),
+        "upgrades": advise_upgrades(tools_out),
         "benchmark": get_latest_benchmark(source),
     }
 
@@ -281,6 +282,7 @@ def alerts(request: Request, source: SourceId = "live"):
         **analyze_hardware(tools_out),
         "health_score": compute_health_score(tools_out),
         "root_cause": analyze_root_causes(tools_out),
+        "upgrades": advise_upgrades(tools_out),
         "benchmark": get_latest_benchmark(source),
     }
 

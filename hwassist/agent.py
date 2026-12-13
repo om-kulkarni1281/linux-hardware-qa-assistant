@@ -66,7 +66,7 @@ class Agent:
             if fresh:
                 self._cache.clear()
             trace: List[TraceEntry] = []
-            return {t.name: self._run_tool(t.name, {}, trace) for t in TOOLS if t.name not in ("get_health_score", "get_root_cause_analysis", "get_benchmark_results")}
+            return {t.name: self._run_tool(t.name, {}, trace) for t in TOOLS if t.name not in ("get_health_score", "get_root_cause_analysis", "get_benchmark_results", "get_upgrade_recommendations")}
 
     def _run_tool(self, name: str, args: dict, trace: List[TraceEntry]) -> dict:
         key = name + repr(sorted(args.items()))

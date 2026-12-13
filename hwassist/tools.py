@@ -384,6 +384,17 @@ def root_cause_info(runner, _args: Dict[str, Any]) -> Dict[str, Any]:
     return analyze_root_causes(_hardware_snapshot(runner))
 
 
+def upgrade_advisor_info(runner, _args: Dict[str, Any]) -> Dict[str, Any]:
+    """Analyze detected RAM, storage, GPU, and system details for compatible upgrades."""
+    from .insights import advise_upgrades
+    snap = _hardware_snapshot(runner)
+    try:
+        snap["get_system_info"] = {"ok": True, "data": _clean(system_info(runner, {}))}
+    except Exception as e:
+        snap["get_system_info"] = {"ok": False, "error": type(e).__name__}
+    return advise_upgrades(snap)
+
+
 def benchmark_results_info(runner, _args: Dict[str, Any]) -> Dict[str, Any]:
     """Return the latest recorded CPU, memory, and storage benchmark results (never invents data)."""
     from .benchmark import get_latest_benchmark
@@ -419,6 +430,7 @@ TOOLS: List[Tool] = [
     Tool("get_health_score", "Overall Hardware Health Score (0-100), category (Excellent/Good/Fair/Needs Attention), per-component breakdown, positive/negative factors, and unmeasured metric limitations.", _NONE, health_score_info, 10),
     Tool("get_root_cause_analysis", "Correlated Hardware Root Cause Analysis: identifies bottlenecks (CPU, RAM, storage, GPU, battery, thermals), severity, confidence, confirmed vs possible causes, and recommendations.", _NONE, root_cause_info, 10),
     Tool("get_benchmark_results", "Latest measured CPU, memory, and storage benchmark throughput, execution time, test conditions, and limitations (if a benchmark has been run).", _NONE, benchmark_results_info, 2),
+    Tool("get_upgrade_recommendations", "Compatible RAM, storage (NVMe/SATA), and GPU upgrade recommendations based on actual slots, interfaces, and device type.", _NONE, upgrade_advisor_info, 30),
 ]
 TOOL_MAP = {t.name: t for t in TOOLS}
 

@@ -203,3 +203,59 @@ def test_root_cause_insufficient_missing_and_ai_modes():
     assert "root_cause" in hw and hw["root_cause"]["status"] == "issues_found"
     al = c.get("/api/alerts", params={"source": "demo"}).json()
     assert "root_cause" in al
+
+
+def test_upgrade_advisor_scenarios():
+    from hwassist.backends import route_topics
+    from hwassist.insights import advise_upgrades
+
+    # 1. Free RAM slot + NVMe SSD + Integrated laptop GPU
+    adv = advise_upgrades({
+        "get_memory_info": {
+            "ok": True,
+            "data": {
+                "usage": {"total_human": "16 GB", "total_bytes": 16 * 1024**3, "used_percent": 75},
+                "slots": [{"empty": False, "type": "DDR4", "speed": "2400 MT/s"}],
+                "upgrade": {"total_slots": 2, "used_slots": 1, "free_slots": 1, "board_max_human": "32 GB", "can_add_ram_without_replacing": True, "soldered": False},
+            },
+        },
+        "get_storage_info": {"ok": True, "data": {"disks": [{"name": "disk0", "model": "PM981", "type": "NVMe SSD", "interface": "NVMe", "size_human": "512 GB", "partitions": [{"used_percent": 95}]}]}},
+        "get_gpu_info": {"ok": True, "data": {"adapters": [{"vendor": "Intel", "model": "UHD 620", "type": "integrated"}]}},
+        "get_battery_info": {"ok": True, "data": {"battery_present": True}},
+        "get_system_info": {"ok": True, "data": {"machine": {"vendor": "HP", "model": "EliteBook 840 G5"}}},
+    })
+    cats = {r["category"]: r for r in adv["recommendations"]}
+    assert cats["storage"]["confidence"] == "High" and "NVMe" in cats["storage"]["suggested_upgrade"]
+    assert cats["memory"]["confidence"] == "High" and "free slot" in cats["memory"]["suggested_upgrade"]
+    assert cats["gpu"]["confidence"] == "High" and "not upgradable" in cats["gpu"]["suggested_upgrade"].lower()
+
+    # 2. Missing motherboard/SMBIOS & unknown hardware -> marked Unverified, never invented
+    unk = advise_upgrades({
+        "get_memory_info": {"ok": True, "data": {"usage": {"total_human": "8 GB", "total_bytes": 8 * 1024**3, "used_percent": 50}, "slots": [], "upgrade": {}}},
+        "get_storage_info": {"ok": True, "data": {"disks": [{"name": "sda", "type": "disk", "size_human": "256 GB", "partitions": []}]}},
+    })
+    ucats = {r["category"]: r for r in unk["recommendations"]}
+    assert ucats["memory"]["confidence"] == "Unverified"
+    assert ucats["storage"]["confidence"] == "Unverified"
+
+    # 3. Soldered RAM + dedicated desktop GPU
+    sold = advise_upgrades({
+        "get_memory_info": {"ok": True, "data": {"usage": {"total_human": "16 GB"}, "slots": [], "upgrade": {"soldered": True}}},
+        "get_gpu_info": {"ok": True, "data": {"adapters": [{"vendor": "NVIDIA", "model": "RTX 4070", "type": "dedicated"}]}},
+        "get_battery_info": {"ok": True, "data": {"battery_present": False}},
+    })
+    scats = {r["category"]: r for r in sold["recommendations"]}
+    assert "soldered" in scats["memory"]["suggested_upgrade"].lower()
+    assert scats["gpu"]["confidence"] == "Unverified"
+
+    # 4. Gemini routing + Offline Mode + API
+    assert route_topics("Which SSD is compatible with my system?") == ["get_upgrade_recommendations"]
+    assert route_topics("What hardware upgrade would benefit me most?") == ["get_upgrade_recommendations"]
+    ag = Agent(FixtureRunner(SAMPLE_LAPTOP, privileged=True), OfflineBackend())
+    ans = ag.ask("What hardware upgrade would benefit me most?")
+    assert ans.backend == "offline"
+    assert any(t.tool == "get_upgrade_recommendations" and t.ok for t in ans.trace)
+
+    c = TestClient(web.app)
+    hw = c.get("/api/hardware", params={"source": "demo"}).json()
+    assert "upgrades" in hw and hw["upgrades"]["recommendations"]

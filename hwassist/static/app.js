@@ -327,6 +327,26 @@
     return card;
   }
 
+  function buildUpgradesCard(adv) {
+    const askBtn = el("button", { type: "button", class: "ask", text: "Ask", "aria-label": "Ask about upgrade recommendations" });
+    askBtn.onclick = () => { switchTab("chat"); ask("What hardware upgrade would benefit me most?"); };
+    const card = el("div", { class: "card", id: "upgrades-card" },
+      el("div", { class: "card-head" }, icon("memory"), el("h3", { text: "Upgrade Recommendations" }), askBtn));
+    const recs = (adv && adv.recommendations) || [];
+    if (!recs.length) {
+      card.append(el("p", { class: "insight-msg", text: "No upgrade recommendations available." }));
+      return card;
+    }
+    recs.slice(0, 3).forEach((r) => {
+      const cls = r.priority === "High" ? "critical" : (r.priority === "Medium" ? "warning" : "info");
+      card.append(el("div", { class: "insight" },
+        el("div", { class: "insight-top" }, el("span", { class: `sev ${cls}`, text: `${r.priority} · ${r.confidence}` }), el("span", { text: r.title })),
+        el("p", { class: "insight-msg", text: `${r.current} → ${r.suggested_upgrade}` }),
+        el("p", { class: "insight-msg", text: r.missing_info ? `${r.benefit} Note: ${r.missing_info}` : r.benefit })));
+    });
+    return card;
+  }
+
   function buildBenchmarkCard(bench, source) {
     const askBtn = el("button", { type: "button", class: "ask", text: "Ask", "aria-label": "Ask about benchmark results" });
     askBtn.onclick = () => { switchTab("chat"); ask("Explain my benchmark results."); };
@@ -491,6 +511,7 @@
     if (payload.health_score) body.append(buildHealthScoreCard(payload.health_score));
     if (payload.insights) body.append(buildInsightsCard(payload.insights));
     if (payload.root_cause) body.append(buildRootCauseCard(payload.root_cause));
+    if (payload.upgrades) body.append(buildUpgradesCard(payload.upgrades));
     body.append(buildBenchmarkCard(payload.benchmark || null, payload.source));
     const cpuR = payload.tools && payload.tools.get_cpu_info;
     if (cpuR && cpuR.ok && cpuR.data && cpuR.data.usage_percent != null) {
