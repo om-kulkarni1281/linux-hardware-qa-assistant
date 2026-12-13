@@ -112,7 +112,7 @@
 
   function setBusy(b) {
     state.busy = b;
-    for (const id of ["q", "send", "source", "engine", "new-chat", "use-demo"]) $(id).disabled = b;
+    for (const id of ["q", "send", "source", "engine", "new-chat"]) $(id).disabled = b;
     const st = $("subtitle"); if (st && st.dataset.state !== "err") st.dataset.state = b ? "busy" : "ok";
     document.querySelectorAll("#suggest button, .ask").forEach((x) => (x.disabled = b));
   }
@@ -125,7 +125,7 @@
       const data = await api("/api/chat", { method: "POST", body: JSON.stringify({ message: text, session_id: state.sessionId, source: state.source, engine: state.engine }) });
       state.sessionId = data.session_id; loading.replaceWith(botMessage(data));
       if (data.session_expired) addSystem("Your earlier conversation expired, so this question started a new one.");
-      clearBanner("error"); updateSubtitle(data.engine);
+      clearBanner("error");
     } catch (e) { loading.replaceWith(errorMessage(e.message, () => ask(text, true))); }
     finally { setBusy(false); $("q").focus(); scrollDown(true); }
   }
@@ -234,20 +234,6 @@
   }
 
   /* ---------- setup & controls ---------- */
-  function updateSubtitle() {
-    if (!state.status) return;
-    updateDemoLink();
-  }
-  /* one link flips between the sample laptop and real readings; hidden when there is nothing to flip to */
-  function updateDemoLink() {
-    const s = state.status; if (!s) return;
-    const live = s.sources.find((x) => x.id === "live"), b = $("use-demo");
-    const onLive = state.source === "live";
-    $("help").hidden = !onLive && !(live && live.available);
-    $("help-pre").textContent = onLive ? "Need a sample?" : "Want your own machine?";
-    b.textContent = onLive ? "Try the sample laptop" : "Use this laptop";
-    b.dataset.target = onLive ? "demo" : "live";
-  }
   function switchTab(tab) {
     document.body.dataset.tab = tab;
     document.querySelectorAll(".tabs button").forEach((x) => x.setAttribute("aria-pressed", String(x.dataset.tab === tab)));
@@ -267,9 +253,8 @@
       s.engines.forEach((x) => eng.append(el("option", { value: x.id, text: x.label })));
       state.source = s.default_source; src.value = state.source; eng.value = state.engine; $("q").maxLength = s.max_message_chars || 500;
       const restart = (why) => { const had = !!log().querySelector(".msg"); newChat(false); if (had) addSystem(`${why}. Started a new conversation.`); };
-      src.onchange = () => { state.source = src.value; restart(`Switched to “${src.selectedOptions[0].text}”`); loadHardware(); updateSubtitle(); };
-      eng.onchange = () => { state.engine = eng.value; restart(`Engine: ${eng.selectedOptions[0].text}`); updateSubtitle(); };
-      updateSubtitle();
+      src.onchange = () => { state.source = src.value; restart(`Switched to “${src.selectedOptions[0].text}”`); loadHardware(); };
+      eng.onchange = () => { state.engine = eng.value; restart(`Engine: ${eng.selectedOptions[0].text}`); };
       SUGGESTIONS.forEach((t) => { const b = el("button", { type: "button", text: t }); b.onclick = () => ask(t); $("suggest").append(b); });
       setBusy(false); loadHardware();
     } catch (e) {
@@ -295,7 +280,6 @@
     if (e.key === "/" && !/^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName || "")) { e.preventDefault(); switchTab("chat"); q().focus(); }
   });
   $("new-chat").addEventListener("click", () => newChat());
-  $("use-demo").addEventListener("click", () => { const t = $("use-demo").dataset.target; if (state.busy || !t) return; $("source").value = t; $("source").dispatchEvent(new Event("change")); });
   $("refresh").addEventListener("click", () => loadHardware(true));
   if ($("export-hw")) $("export-hw").addEventListener("click", () => {
     if (!state.lastHardware) return;

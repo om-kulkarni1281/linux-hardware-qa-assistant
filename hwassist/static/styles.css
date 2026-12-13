@@ -68,10 +68,7 @@ h1 em{font-family:var(--serif);font-style:italic;font-weight:400;color:var(--rus
 .field select option{color:#111c2e;background:#fff}
 .cta{flex:none;background:var(--accent);color:var(--accent-ink);border:0;border-radius:13px;padding:0 22px;height:52px;font-weight:500;font-size:1rem;transition:background .15s}
 .cta:hover:not(:disabled){background:var(--accent-hover)}
-.help{margin-top:14px;color:var(--mute);font-size:.9rem}
-.link{background:none;border:0;padding:0;color:var(--rust);text-decoration:underline;text-underline-offset:3px;font-size:inherit}
-.link:hover:not(:disabled){color:var(--accent)}
-.engine-row{display:flex;align-items:center;gap:10px;margin-top:18px;font-size:.88rem;color:var(--mute)}
+.engine-row{display:flex;align-items:center;gap:10px;margin-top:16px;font-size:.88rem;color:var(--mute)}
 .engine-row select{background:var(--surface);border:1px solid var(--line);border-radius:999px;padding:7px 14px;font-size:.88rem;max-width:100%;min-width:0;cursor:pointer}
 .engine-row select:hover:not(:disabled){border-color:var(--accent)}
 
